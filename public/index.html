@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>litepost</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- sidebar: collections and history -->
+  <aside id="side">
+    <div class="brand">litepost</div>
+    <div class="side-tabs">
+      <button data-side="col" class="on">Collections</button>
+      <button data-side="hist">History</button>
+    </div>
+    <input id="q" placeholder="Search name, url, folder…" spellcheck="false">
+    <div class="toolbar">
+      <button id="new" class="tb"><i data-i="plus"></i>New</button>
+      <span class="grow"></span>
+      <button id="collapse" class="ib" title="Collapse all folders"><i data-i="collapse"></i></button>
+      <button id="import" class="ib" title="Import Hoppscotch collections / environments (.json)"><i data-i="import"></i></button>
+      <input type="file" id="file" accept=".json,application/json" multiple hidden>
+    </div>
+    <div id="side-body"></div>
+  </aside>
+
+  <!-- main area -->
+  <main>
+    <header>
+      <span class="grow"></span>
+      <span class="envlabel">Env</span>
+      <span id="env-slot"></span>
+      <button id="env-edit">Manage envs</button>
+    </header>
+
+    <!-- request bar -->
+    <div class="bar">
+      <span id="method-slot"></span>
+      <input id="url" placeholder="https://api.example.com/path or {{baseUrl}}/path" spellcheck="false">
+      <button id="send" class="primary">Send</button>
+      <button id="save">Save</button>
+      <button id="curl" title="copy as cURL">cURL</button>
+    </div>
+
+    <!-- request editor -->
+    <section class="panel">
+      <div class="tabs" id="req-tabs"></div>
+      <div id="req-body"></div>
+    </section>
+
+    <!-- response viewer -->
+    <section class="panel resp">
+      <div class="tabs" id="res-tabs"></div>
+      <div id="res-meta"></div>
+      <div id="res-body"><div class="empty">Hit Send to get a response</div></div>
+    </section>
+  </main>
+
+  <!-- env editor dialog -->
+  <dialog id="env-dialog">
+    <div class="dlg-head">
+      <strong>Environments</strong>
+      <span class="grow"></span>
+      <label><input type="checkbox" id="env-show"> Show secrets</label>
+    </div>
+    <p class="note">Use <code>&lt;&lt;NAME&gt;&gt;</code> or <code>{{NAME}}</code> in url, headers and body. Pick the active environment from the dropdown.</p>
+    <div class="env-tools">
+      <button id="env-add-var">+ Variable</button>
+      <button id="env-add-env">+ Environment</button>
+    </div>
+    <div class="env-scroll"><table id="env-table"></table></div>
+    <div class="row-end">
+      <button id="env-cancel">Cancel</button>
+      <button id="env-save" class="primary">Save</button>
+    </div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
