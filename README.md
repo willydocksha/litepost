@@ -2,9 +2,10 @@
 
 A lightweight, local API client: a free alternative to Postman and Hoppscotch for people who do not want a heavy app or a paid workspace.
 
-- Zero dependencies, needs only Node 18+
-- Plain JS/HTML/CSS frontend, no build step
-- Collections, environments and history are plain JSON files you own
+- Needs only Node 18+, no build step, plain JS/HTML/CSS frontend
+- Multiple workspaces (one per project) and teams: invite people by email with owner / editor / viewer roles
+- Two storage modes: plain JSON files (single user, zero dependencies) or Postgres (accounts, teams, deployable)
+- MCP server so an AI assistant can bulk insert requests, change headers in a folder, and more
 - Imports Hoppscotch exports (collections and environments)
 - GitHub-style dark and light theme (follows your system)
 
@@ -19,14 +20,57 @@ npm start
 
 Options (environment variables):
 
-| Variable    | Default       | What it does                                   |
-| ----------- | ------------- | ---------------------------------------------- |
-| `PORT`      | `4321`        | Port to listen on                              |
-| `WORKSPACE` | `./workspace` | Folder that holds collections, envs and history |
+| Variable         | Default       | What it does                                                         |
+| ---------------- | ------------- | -------------------------------------------------------------------- |
+| `PORT`           | `4321`        | Port to listen on                                                    |
+| `WORKSPACE`      | `./workspace` | File mode: folder that holds all workspaces                          |
+| `DATABASE_URL`   | empty         | Postgres connection string. Set it to switch to database mode        |
+| `SESSION_SECRET` | derived       | Optional key for signing login cookies                               |
+| `ALLOW_SIGNUP`   | `false`       | Database mode: allow anyone to create an account                     |
+| `LITEPOST_USER`  | empty         | MCP server, database mode: your account email                        |
 
-Example: `PORT=5000 WORKSPACE=~/api-workspace npm start`
+Variables can also live in `.env` or `.env.local` (see `.env.example`).
 
-The server only listens on `127.0.0.1`, so it is not reachable from other machines.
+In file mode the server only listens on `127.0.0.1` and refuses to start on another host, because file mode has no login.
+
+## Storage modes
+
+**File mode (default)**: no `DATABASE_URL`. One local user, no login. Each workspace is a folder under `workspace/`:
+
+```
+workspace/<workspace name>/
+  collections/<folder>/<request>.json   one file per request
+  collections/<folder>/_folder.json     folder auth and headers (only when set)
+  environments.json                     active environment and variables
+  .history.json                         request history with responses
+```
+
+**Database mode**: set `DATABASE_URL` to a Postgres connection string (Supabase works, use the *transaction pooler* on port 6543). Tables are created automatically on first start. Accounts, workspaces, members, collections, environments and history all live in the database, and the same data is available from any machine.
+
+## Accounts and teams (database mode)
+
+- The first account created becomes the owner of a starter workspace
+- After that, signup is **invite only**: an owner adds an email under *Workspace menu > Members*, and that person signs up with the same email. Set `ALLOW_SIGNUP=true` to open signup to everyone
+- Roles per workspace: **owner** (manage members, rename and delete the workspace), **editor** (change requests and environments, send requests), **viewer** (read only)
+- A workspace always keeps at least one owner
+- Passwords are hashed with scrypt, sessions are signed httpOnly cookies, and an account is locked for 5 minutes after 5 wrong passwords
+- Everyone in a workspace sees the same environment values and history, including tokens
+
+## MCP server (AI assistant)
+
+`mcp.js` is an MCP server over stdio. It uses the same storage as the app and needs no extra dependency.
+
+Add it to Claude Code from the project folder (this repo already ships a `.mcp.json`):
+
+```bash
+claude mcp add litepost -- node mcp.js
+```
+
+In database mode put your account email in `.env.local` as `LITEPOST_USER`; your workspace roles are enforced.
+
+Tools: `list_workspaces`, `list_requests`, `get_request`, `save_requests` (bulk insert), `delete_requests`, `get_folder`, `bulk_edit_headers` (set or remove headers on every request in a folder, optionally on folder-level headers), `find_replace`, `get_environments`, `set_env_vars`.
+
+Every tool that changes data defaults to `dry_run: true` and only previews. The assistant must call it again with `dry_run: false` to write, so you can review the plan first.
 
 ## Features
 
@@ -37,6 +81,10 @@ The server only listens on `127.0.0.1`, so it is not reachable from other machin
 - Auth: none, inherit, bearer, basic, API key (header or query)
 - Requests are sent from the local server, so there are no CORS problems
 - Copy the current request as a cURL command
+
+### Workspaces
+- One workspace per project, each with its own collections, environments and history
+- Switch, create, rename and delete from the switcher at the top of the sidebar
 
 ### Collections
 - Nested folders shown as a tree with icons, search by name, url or folder
@@ -84,43 +132,34 @@ Click the import icon in the sidebar and pick the exported `collections.json` an
 - Multipart file fields are skipped (files cannot be exported), scripts are not imported
 - Importing again is safe: the same files are overwritten, nothing is duplicated
 
-## Workspace layout
+## Sharing with a team
 
-Everything lives in the workspace folder as plain JSON:
+- **Database mode** (recommended): invite people to a workspace, everyone works on the same data
+- **File mode**: commit `workspace/<name>/collections` to git (or point `WORKSPACE` to a shared repo). `environments.json` and `.history.json` are in `.gitignore` because they hold tokens
 
-```
-workspace/
-  collections/
-    <folder>/<request>.json     one file per request
-    <folder>/_folder.json       folder auth and headers (only when set)
-  environments.json             active environment and all variables
-  .history.json                 request history with responses
-```
-
-`environments.json` and `.history.json` are in `.gitignore` because they can hold tokens and passwords.
-
-## Sharing collections with a team
-
-Commit `workspace/collections` to git (or point `WORKSPACE` to a shared repo) and everyone gets the same collections. Keep secrets in environment variables (`<<TOKEN>>`), not inside requests.
-
-**Careful with secrets:** Hoppscotch exports often contain real tokens and passwords inside requests and folder settings, not only in environments. Move them into environment variables before committing collections.
+**Careful with secrets:** Hoppscotch exports often contain real tokens and passwords inside requests and folder settings, not only in environments. Move them into environment variables (`<<TOKEN>>`) before sharing collections.
 
 ## Security notes
 
-- litepost is built to run on your own machine. The server sends any request you ask it to, and exposes your collections, environments and history through its API
-- Do not expose it to the internet or a shared network without adding authentication in front of it
-- History stores the headers that were sent, including `Authorization` tokens. Clear it from the History tab when needed
+- The server sends any request you ask it to. In file mode it is bound to localhost and has no login, so do not expose it
+- In database mode every `/api/*` route needs a signed in user, and every workspace route checks membership and role. Signup is closed except for invited emails
+- History stores the headers that were sent, including `Authorization` tokens, and environments store secrets in plain text in your database. Keep the database private and use a separate database project for litepost
+- Clear history from the History tab when needed
 
 ## Deploying
 
-The app writes collections, environments and history to the local disk. Serverless hosts such as Vercel have a read-only, temporary filesystem, so saved data will not persist there, and a public deployment would let anyone use your server to send requests. Use a host with a persistent disk and put authentication in front, or keep it local.
+Serverless hosts such as Vercel have a read-only filesystem, so deploy in **database mode**: set `DATABASE_URL` (transaction pooler) and optionally `SESSION_SECRET`. Without `DATABASE_URL` the API refuses to run on Vercel. Request timeouts are limited by your plan (about 10 seconds by default on Hobby).
 
 ## HTTP API
 
-Used by the frontend, handy for scripting.
+Used by the frontend. Send the workspace id in the `X-Workspace` header.
 
 | Method | Path                | Purpose                                    |
 | ------ | ------------------- | ------------------------------------------ |
+| GET    | `/api/session`      | Current user and mode                      |
+| POST   | `/api/signup` `/api/login` `/api/logout` | Accounts (database mode)      |
+| GET/POST/PUT/DELETE | `/api/workspaces` | List, create, rename, delete workspaces |
+| GET/PUT/DELETE | `/api/members` | Workspace members and roles (database mode) |
 | GET    | `/api/tree`         | All saved requests                         |
 | PUT    | `/api/request`      | Save a request `{ path, data }`            |
 | DELETE | `/api/request?path` | Delete a request                           |
@@ -135,8 +174,13 @@ Used by the frontend, handy for scripting.
 ## Project structure
 
 ```
-server.js        http server, api routes, request sender, history
+server.js        http server, api routes, accounts, request sender
+store.js         picks the storage backend, loads .env
+store-file.js    file storage (workspaces as folders)
+store-pg.js      postgres storage (accounts, members, data)
 importers.js     Hoppscotch import (collections and environments)
+mcp.js           MCP server for AI assistants
+util.js          shared helpers
 public/
   index.html     markup
   style.css      theme and components

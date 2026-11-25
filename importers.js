@@ -1,15 +1,5 @@
 // hoppscotch importer, converts exports into litepost files
-const fs = require('fs');
-const path = require('path');
-
-// strip characters that are unsafe in file names
-const clean = (s) =>
-  String(s ?? '')
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
-    .trim()
-    .replace(/^\.+/, '')
-    .slice(0, 100)
-    .trim();
+const { clean } = require('./util');
 
 // hoppscotch key/value rows to litepost rows
 const kv = (arr) => (Array.isArray(arr) ? arr : []).map((x) => ({ on: x.active !== false, key: x.key || '', value: x.value || '' }));
@@ -84,12 +74,14 @@ function convertBody(b, st) {
   return out;
 }
 
-// import hoppscotch collections (nested folders) into the collections dir
-function importCollections(list, COL) {
-  const st = { kind: 'collections', folders: 0, requests: 0, unsupportedAuth: 0, fileFields: 0 };
+// convert hoppscotch collections (nested folders) into request and folder records
+function importCollections(list) {
+  const summary = { kind: 'collections', folders: 0, requests: 0, unsupportedAuth: 0, fileFields: 0 };
+  const requests = [];
+  const folders = [];
   const used = new Set();
 
-  // unique (case-insensitive) name inside a directory
+  // unique (case-insensitive) name inside a folder
   const uniq = (dir, kind, name) => {
     const base = clean(name) || 'untitled';
     let n = base;
@@ -99,60 +91,49 @@ function importCollections(list, COL) {
     return n;
   };
 
-  // write one request file
-  const writeRequest = (r, dir) => {
+  // one request record
+  const addRequest = (r, dir) => {
     const name = uniq(dir, 'f', r.name);
-    const data = {
-      name: r.name || name,
-      method: String(r.method || 'GET').toUpperCase(),
-      url: r.endpoint || '',
-      params: kv(r.params),
-      headers: kv(r.headers),
-      body: convertBody(r.body, st),
-      auth: convertAuth(r.auth, st),
-      description: r.description || '',
-    };
-    fs.writeFileSync(path.join(dir, name + '.json'), JSON.stringify(data, null, 2));
-    st.requests++;
+    requests.push({
+      path: dir ? dir + '/' + name : name,
+      data: {
+        name: r.name || name,
+        method: String(r.method || 'GET').toUpperCase(),
+        url: r.endpoint || '',
+        params: kv(r.params),
+        headers: kv(r.headers),
+        body: convertBody(r.body, summary),
+        auth: convertAuth(r.auth, summary),
+        description: r.description || '',
+      },
+    });
+    summary.requests++;
   };
 
   // walk a folder node recursively
-  const visit = (node, parts) => {
-    const dir = path.join(COL, ...parts);
-    fs.mkdirSync(dir, { recursive: true });
-    // folder level auth and headers, inherited by requests inside
+  const visit = (node, dir) => {
+    // folder level auth and headers, inherited by requests inside (null clears stale settings)
     const meta = parseData(node.data);
-    const auth = convertAuth(meta.auth, st);
+    const auth = convertAuth(meta.auth, summary);
     const headers = kv(meta.headers);
-    if (auth.type !== 'inherit' || headers.length) {
-      fs.writeFileSync(path.join(dir, '_folder.json'), JSON.stringify({ auth, headers }, null, 2));
-    } else {
-      // drop a stale settings file from an earlier import
-      fs.rmSync(path.join(dir, '_folder.json'), { force: true });
-    }
-    for (const r of node.requests || []) writeRequest(r, dir);
+    folders.push({ path: dir, meta: auth.type !== 'inherit' || headers.length ? { auth, headers } : null });
+    for (const r of node.requests || []) addRequest(r, dir);
     for (const f of node.folders || []) {
-      st.folders++;
-      visit(f, [...parts, uniq(dir, 'd', f.name)]);
+      summary.folders++;
+      visit(f, dir + '/' + uniq(dir, 'd', f.name));
     }
   };
 
   for (const root of list) {
-    st.folders++;
-    visit(root, [uniq(COL, 'd', root.name)]);
+    summary.folders++;
+    visit(root, uniq('', 'd', root.name));
   }
-  return st;
+  return { summary, requests, folders };
 }
 
-// import hoppscotch environments, merged into environments.json
-function importEnvs(list, envFile) {
-  let cur = { active: '', envs: {} };
-  try {
-    cur = JSON.parse(fs.readFileSync(envFile, 'utf8'));
-  } catch {
-    // start fresh if the file is missing or broken
-  }
-  cur.envs ||= {};
+// convert hoppscotch environments into name -> variables maps
+function importEnvs(list) {
+  const envs = {};
   let vars = 0;
   for (const env of list) {
     const map = {};
@@ -162,18 +143,17 @@ function importEnvs(list, envFile) {
       map[v.key] = v.currentValue || v.initialValue || '';
       vars++;
     }
-    cur.envs[env.name || 'imported'] = map;
+    envs[env.name || 'imported'] = map;
   }
-  fs.writeFileSync(envFile, JSON.stringify(cur, null, 2));
-  return { kind: 'environments', envs: list.length, vars };
+  return { summary: { kind: 'environments', envs: list.length, vars }, envs };
 }
 
-// detect the export type and import it
-function importData(data, ctx) {
+// detect the export type and convert it, the caller stores the result
+function importData(data) {
   const list = Array.isArray(data) ? data : [data];
   if (!list.length || list.some((x) => !x || typeof x !== 'object')) return { error: 'empty or unknown file' };
-  if (list.every((x) => Array.isArray(x.variables))) return importEnvs(list, ctx.ENV_FILE);
-  if (list.every((x) => Array.isArray(x.folders) || Array.isArray(x.requests))) return importCollections(list, ctx.COL);
+  if (list.every((x) => Array.isArray(x.variables))) return importEnvs(list);
+  if (list.every((x) => Array.isArray(x.folders) || Array.isArray(x.requests))) return importCollections(list);
   return { error: 'unknown format, expected a hoppscotch collections or environments export' };
 }
 

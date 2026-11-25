@@ -3,3 +3,8 @@ node_modules
 # local only: history and environments hold tokens / secrets
 workspace/.history.json
 workspace/environments.json
+
+# local secrets
+.env
+.env.*
+!.env.example

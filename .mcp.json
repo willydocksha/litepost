@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "litepost": {
+      "command": "node",
+      "args": ["mcp.js"]
+    }
+  }
+}

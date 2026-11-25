@@ -1,8 +1,16 @@
 {
   "name": "litepost",
   "version": "0.1.0",
-  "description": "lightweight local api client, zero dependencies",
-  "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=18" },
-  "license": "MIT"
+  "description": "lightweight api client with workspaces and teams, local files or postgres",
+  "scripts": {
+    "start": "node server.js",
+    "mcp": "node mcp.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "postgres": "^4.1.1"
+  }
 }

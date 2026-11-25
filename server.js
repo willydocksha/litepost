@@ -1,70 +1,74 @@
-// tiny api client server, zero dependencies
+// litepost server, zero http framework: api routes, accounts, static files
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const { store, root } = require('./store');
+const { importData } = require('./importers');
+const { histEntry, httpError } = require('./util');
 
-// config and paths
+// config
 const PORT = process.env.PORT || 4321;
+const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC = path.join(__dirname, 'public');
-const WS = path.resolve(process.env.WORKSPACE || path.join(__dirname, 'workspace'));
-const COL = path.join(WS, 'collections');
-const ENV_FILE = path.join(WS, 'environments.json');
-const HIST_FILE = path.join(WS, '.history.json');
 const MAX_BODY = 5 * 1024 * 1024;
+const MAX_JSON = 20 * 1024 * 1024;
+const TEAMS = store.teams;
+const LOCAL_USER = { email: 'local', name: 'Local' };
 
-// make sure workspace exists with a starter env file
-fs.mkdirSync(COL, { recursive: true });
-if (!fs.existsSync(ENV_FILE)) {
-  fs.writeFileSync(ENV_FILE, JSON.stringify({ active: '', envs: {} }, null, 2));
-}
+// ---------- sessions and passwords ----------
 
-const { clean, importData } = require('./importers');
-
-// convert a client path like "folder/name" into a safe file path inside collections
-function safeFile(rel) {
-  const parts = String(rel || '').replace(/\.json$/i, '').split('/').map(clean).filter(Boolean);
-  if (!parts.length || parts[parts.length - 1] === '_folder') throw new Error('invalid path');
-  return path.join(COL, ...parts) + '.json';
-}
-
-// list every saved request recursively
-function walk(dir, base = '') {
-  let out = [];
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    const rel = base ? base + '/' + e.name : e.name;
-    if (e.isDirectory()) out = out.concat(walk(path.join(dir, e.name), rel));
-    else if (e.name.endsWith('.json') && e.name !== '_folder.json') {
-      try {
-        const data = JSON.parse(fs.readFileSync(path.join(dir, e.name), 'utf8'));
-        out.push({ path: rel.replace(/\.json$/, ''), data });
-      } catch {
-        // skip files that are not valid json
-      }
-    }
-  }
-  return out;
-}
-
-// collect folder level settings (auth and headers) keyed by folder path
-function walkFolders(dir, base = '', out = {}) {
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (!e.isDirectory()) continue;
-    const rel = base ? base + '/' + e.name : e.name;
-    const meta = readJson(path.join(dir, e.name, '_folder.json'), null);
-    if (meta) out[rel] = meta;
-    walkFolders(path.join(dir, e.name), rel, out);
-  }
-  return out;
-}
-
-// read json helper with fallback
-const readJson = (file, fallback) => {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return fallback;
-  }
+// signed cookie, stateless so it works on serverless hosts
+const SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update('litepost:' + (process.env.DATABASE_URL || '')).digest('hex');
+const b64 = (b) => Buffer.from(b).toString('base64url');
+const mac = (s) => crypto.createHmac('sha256', SECRET).update(s).digest('base64url');
+const sign = (obj) => {
+  const body = b64(JSON.stringify(obj));
+  return body + '.' + mac(body);
 };
+function verify(token) {
+  const [body, sig] = String(token || '').split('.');
+  if (!body || !sig) return null;
+  const a = Buffer.from(sig);
+  const b = Buffer.from(mac(body));
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const obj = JSON.parse(Buffer.from(body, 'base64url').toString());
+    return obj.exp > Date.now() ? obj : null;
+  } catch {
+    return null;
+  }
+}
+
+// scrypt password hashing
+const scrypt = (pw, salt) => new Promise((ok, no) => crypto.scrypt(pw, salt, 64, (e, k) => (e ? no(e) : ok(k))));
+async function hashPassword(pw) {
+  const salt = crypto.randomBytes(16);
+  return 's1$' + salt.toString('base64') + '$' + (await scrypt(pw, salt)).toString('base64');
+}
+async function checkPassword(pw, stored) {
+  const [v, salt, hash] = String(stored).split('$');
+  if (v !== 's1') return false;
+  const want = Buffer.from(hash, 'base64');
+  const got = await scrypt(pw, Buffer.from(salt, 'base64'));
+  return want.length === got.length && crypto.timingSafeEqual(want, got);
+}
+
+// cookie helpers
+const cookie = (req, name) => (req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === name)?.[1];
+function setCookie(req, res, value, maxAge) {
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `lp_session=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`);
+}
+
+// current user from the session cookie (the local user when running without a database)
+async function currentUser(req) {
+  if (!TEAMS) return LOCAL_USER;
+  const s = verify(cookie(req, 'lp_session'));
+  return s ? store.userById(s.uid) : null;
+}
+
+// ---------- sending requests ----------
 
 // perform the outgoing http request
 async function doSend(r) {
@@ -86,7 +90,6 @@ async function doSend(r) {
     }
     const res = await fetch(r.url, init);
     const buf = Buffer.from(await res.arrayBuffer());
-    const truncated = buf.length > MAX_BODY;
     return {
       status: res.status,
       statusText: res.statusText,
@@ -94,7 +97,7 @@ async function doSend(r) {
       size: buf.length,
       headers: [...res.headers.entries()],
       body: buf.subarray(0, MAX_BODY).toString('utf8'),
-      truncated,
+      truncated: buf.length > MAX_BODY,
     };
   } catch (e) {
     const msg = e.name === 'AbortError' ? 'request timed out' : e.cause?.message || e.message;
@@ -104,97 +107,198 @@ async function doSend(r) {
   }
 }
 
-// keep the last requests with their full response in a local history file
-const HIST_MAX = 100;
-const HIST_BODY_MAX = 100 * 1024;
-function pushHistory(r, res) {
-  const hist = readJson(HIST_FILE, []);
-  const body = res.body || '';
-  hist.unshift({
-    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-    at: Date.now(),
-    // what was actually sent (variables resolved)
-    req: { method: r.method, url: r.url, headers: r.headers || {}, body: r.body, multipart: r.multipart },
-    // editor state with <<variables>> so the request can be reopened
-    draft: r.draft,
-    // response, body capped so the file stays small
-    res: { ...res, body: body.slice(0, HIST_BODY_MAX), truncated: !!res.truncated || body.length > HIST_BODY_MAX },
-  });
-  fs.writeFileSync(HIST_FILE, JSON.stringify(hist.slice(0, HIST_MAX)));
-}
-
-// short row used by the history list
-const histSummary = (e) => ({
-  id: e.id, at: e.at, method: e.req.method, url: e.req.url,
-  status: e.res.status || 0, statusText: e.res.statusText || '', time: e.res.time, size: e.res.size || 0, error: e.res.error || '',
-});
+// ---------- http plumbing ----------
 
 // read request body as parsed json
 const readBody = (req) =>
   new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', (c) => chunks.push(c));
+    let n = 0;
+    req.on('data', (c) => {
+      n += c.length;
+      if (n > MAX_JSON) {
+        reject(httpError(413, 'body too large'));
+        req.destroy();
+      } else chunks.push(c);
+    });
     req.on('end', () => {
       try {
         resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {});
       } catch (e) {
-        reject(e);
+        reject(httpError(400, 'invalid json'));
       }
     });
+    req.on('error', reject);
   });
 
 const json = (res, code, obj) => {
-  res.writeHead(code, { 'Content-Type': 'application/json' });
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj));
 };
 
-// api routes
+// roles: viewer reads, editor changes content and sends, owner manages the workspace
+const RANK = { viewer: 0, editor: 1, owner: 2 };
+const must = (role, min) => {
+  if (RANK[role] < RANK[min]) throw httpError(403, `you need the ${min} role for this`);
+};
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- api routes ----------
+
 async function api(req, res, url) {
   const { pathname } = url;
-  if (pathname === '/api/tree' && req.method === 'GET') return json(res, 200, walk(COL));
-  if (pathname === '/api/request' && req.method === 'PUT') {
+  const m = req.method;
+
+  // a public host without a database would expose everything, refuse
+  if (process.env.VERCEL && !TEAMS) throw httpError(503, 'Set DATABASE_URL to run litepost on a public host');
+
+  // session info and account routes
+  if (pathname === '/api/session') {
+    const user = await currentUser(req);
+    const first = TEAMS ? (await store.userCount()) === 0 : false;
+    return json(res, 200, { teams: TEAMS, user, firstUser: first });
+  }
+  if (TEAMS && pathname === '/api/signup' && m === 'POST') {
+    const b = await readBody(req);
+    const email = String(b.email || '').trim().toLowerCase();
+    if (!EMAIL.test(email)) throw httpError(400, 'enter a valid email');
+    if (String(b.password || '').length < 8) throw httpError(400, 'password needs at least 8 characters');
+    // signup is closed unless this is the first account, the email was invited, or ALLOW_SIGNUP=true
+    const open = (await store.userCount()) === 0 || (await store.hasInvite(email)) || process.env.ALLOW_SIGNUP === 'true';
+    if (!open) throw httpError(403, 'signup is invite only, ask a workspace owner to add your email');
+    if (await store.userByEmail(email)) throw httpError(409, 'this email is already registered');
+    const user = await store.createUser({ email, name: String(b.name || '').trim().slice(0, 60) || email.split('@')[0], passHash: await hashPassword(b.password) });
+    // new accounts without any invite get a starter workspace
+    if (!(await store.listWorkspaces(user)).length) await store.createWorkspace(user, 'My workspace');
+    setCookie(req, res, sign({ uid: user.id, exp: Date.now() + 30 * 864e5 }), 30 * 86400);
+    return json(res, 200, { user });
+  }
+  if (TEAMS && pathname === '/api/login' && m === 'POST') {
+    const b = await readBody(req);
+    const u = await store.userByEmail(String(b.email || '').trim().toLowerCase());
+    if (u?.locked_until && new Date(u.locked_until) > new Date()) throw httpError(429, 'too many attempts, try again in a few minutes');
+    if (!u || !(await checkPassword(String(b.password || ''), u.pass_hash))) {
+      if (u) await store.loginFailed(u.id);
+      await sleep(400);
+      throw httpError(400, 'invalid email or password');
+    }
+    await store.loginOk(u.id);
+    setCookie(req, res, sign({ uid: u.id, exp: Date.now() + 30 * 864e5 }), 30 * 86400);
+    return json(res, 200, { user: { id: u.id, email: u.email, name: u.name } });
+  }
+  if (pathname === '/api/logout' && m === 'POST') {
+    setCookie(req, res, '', 0);
+    return json(res, 200, { ok: true });
+  }
+
+  // everything below needs a signed in user
+  const user = await currentUser(req);
+  if (!user) return json(res, 401, { error: 'auth' });
+  if (TEAMS && pathname === '/api/password' && m === 'POST') {
+    const b = await readBody(req);
+    const u = await store.userByEmail(user.email);
+    if (!(await checkPassword(String(b.current || ''), u.pass_hash))) throw httpError(400, 'current password is wrong');
+    if (String(b.next || '').length < 8) throw httpError(400, 'password needs at least 8 characters');
+    await store.setPassword(user.id, await hashPassword(b.next));
+    return json(res, 200, { ok: true });
+  }
+
+  // workspace list and creation do not need a selected workspace
+  if (pathname === '/api/workspaces' && m === 'GET') return json(res, 200, await store.listWorkspaces(user));
+  if (pathname === '/api/workspaces' && m === 'POST') {
+    return json(res, 200, await store.createWorkspace(user, (await readBody(req)).name));
+  }
+
+  // selected workspace and the caller's role in it
+  const ws = req.headers['x-workspace'] || (TEAMS ? '' : 'default');
+  const role = TEAMS ? await store.roleOf(ws, user) : 'owner';
+  if (!role) throw httpError(403, 'you have no access to this workspace');
+
+  if (pathname === '/api/workspaces' && m === 'PUT') {
+    must(role, 'owner');
+    return json(res, 200, await store.renameWorkspace(ws, (await readBody(req)).name));
+  }
+  if (pathname === '/api/workspaces' && m === 'DELETE') {
+    must(role, 'owner');
+    await store.deleteWorkspace(ws);
+    return json(res, 200, { ok: true });
+  }
+
+  // members
+  if (pathname === '/api/members' && m === 'GET') return json(res, 200, { role, members: TEAMS ? await store.listMembers(ws) : [] });
+  if (TEAMS && pathname === '/api/members' && m === 'PUT') {
+    must(role, 'owner');
+    const b = await readBody(req);
+    const email = String(b.email || '').trim().toLowerCase();
+    if (!EMAIL.test(email)) throw httpError(400, 'enter a valid email');
+    await store.setMember(ws, email, b.role);
+    return json(res, 200, { ok: true });
+  }
+  if (TEAMS && pathname === '/api/members' && m === 'DELETE') {
+    must(role, 'owner');
+    await store.removeMember(ws, String(url.searchParams.get('email') || '').toLowerCase());
+    return json(res, 200, { ok: true });
+  }
+
+  // collections
+  if (pathname === '/api/tree' && m === 'GET') return json(res, 200, await store.tree(ws));
+  if (pathname === '/api/folders' && m === 'GET') return json(res, 200, await store.folders(ws));
+  if (pathname === '/api/request' && m === 'PUT') {
+    must(role, 'editor');
     const { path: p, data } = await readBody(req);
-    const file = safeFile(p);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(data, null, 2));
-    return json(res, 200, { ok: true, path: path.relative(COL, file).replace(/\.json$/, '') });
+    return json(res, 200, { ok: true, path: await store.putRequest(ws, p, data) });
   }
-  if (pathname === '/api/request' && req.method === 'DELETE') {
-    fs.rmSync(safeFile(url.searchParams.get('path')), { force: true });
+  if (pathname === '/api/request' && m === 'DELETE') {
+    must(role, 'editor');
+    await store.delRequest(ws, url.searchParams.get('path'));
     return json(res, 200, { ok: true });
   }
-  if (pathname === '/api/folders' && req.method === 'GET') return json(res, 200, walkFolders(COL));
-  if (pathname === '/api/import' && req.method === 'POST') {
-    return json(res, 200, importData(await readBody(req), { COL, ENV_FILE }));
+  if (pathname === '/api/import' && m === 'POST') {
+    must(role, 'editor');
+    const r = importData(await readBody(req));
+    if (r.error) return json(res, 200, r);
+    await store.applyImport(ws, r);
+    return json(res, 200, r.summary);
   }
-  if (pathname === '/api/env' && req.method === 'GET') return json(res, 200, readJson(ENV_FILE, { active: '', envs: {} }));
-  if (pathname === '/api/env' && req.method === 'PUT') {
-    fs.writeFileSync(ENV_FILE, JSON.stringify(await readBody(req), null, 2));
+
+  // environments
+  if (pathname === '/api/env' && m === 'GET') return json(res, 200, await store.getEnv(ws));
+  if (pathname === '/api/env' && m === 'PUT') {
+    must(role, 'editor');
+    await store.putEnv(ws, await readBody(req));
     return json(res, 200, { ok: true });
   }
-  // history: list, one entry, delete one or all (old format entries without id are ignored)
-  if (pathname === '/api/history' && req.method === 'GET') {
-    return json(res, 200, readJson(HIST_FILE, []).filter((e) => e.id && e.req && e.res).map(histSummary));
-  }
-  if (pathname.startsWith('/api/history/') && req.method === 'GET') {
-    const entry = readJson(HIST_FILE, []).find((e) => e.id === decodeURIComponent(pathname.slice(13)));
+
+  // history: list, one entry, delete one or all
+  if (pathname === '/api/history' && m === 'GET') return json(res, 200, await store.histList(ws));
+  if (pathname.startsWith('/api/history/') && m === 'GET') {
+    const entry = await store.histGet(ws, decodeURIComponent(pathname.slice(13)));
     return entry ? json(res, 200, entry) : json(res, 404, { error: 'not found' });
   }
-  if (pathname === '/api/history' && req.method === 'DELETE') {
-    const id = url.searchParams.get('id');
-    fs.writeFileSync(HIST_FILE, JSON.stringify(id ? readJson(HIST_FILE, []).filter((e) => e.id !== id) : []));
+  if (pathname === '/api/history' && m === 'DELETE') {
+    must(role, 'editor');
+    await store.histDel(ws, url.searchParams.get('id'));
     return json(res, 200, { ok: true });
   }
-  if (pathname === '/api/send' && req.method === 'POST') {
+
+  // send a request and record it, a failing history write must not lose the response
+  if (pathname === '/api/send' && m === 'POST') {
+    must(role, 'editor');
     const r = await readBody(req);
     const out = await doSend(r);
-    pushHistory(r, out);
+    try {
+      await store.histPush(ws, histEntry(r, out, user.name || user.email));
+    } catch (e) {
+      console.error('history write failed:', e.message);
+    }
     return json(res, 200, out);
   }
   json(res, 404, { error: 'not found' });
 }
 
-// static file serving
+// ---------- static files ----------
+
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 function serveStatic(res, pathname) {
   const file = path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname);
@@ -207,15 +311,28 @@ function serveStatic(res, pathname) {
   fs.createReadStream(file).pipe(res);
 }
 
-// create server, bound to localhost only
-http
-  .createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    try {
-      if (url.pathname.startsWith('/api/')) await api(req, res, url);
-      else serveStatic(res, url.pathname);
-    } catch (e) {
-      json(res, 400, { error: e.message });
-    }
-  })
-  .listen(PORT, '127.0.0.1', () => console.log(`litepost running at http://localhost:${PORT}\nworkspace: ${WS}`));
+// request handler, also used by serverless hosts
+async function handler(req, res) {
+  const url = new URL(req.url, 'http://localhost');
+  try {
+    if (url.pathname.startsWith('/api/')) await api(req, res, url);
+    else serveStatic(res, url.pathname);
+  } catch (e) {
+    if (!res.headersSent) json(res, e.status || 400, { error: e.code === '23505' ? 'already exists' : e.message });
+  }
+}
+
+module.exports = { handler };
+
+// start listening when run directly
+if (require.main === module) {
+  // without accounts the server must stay on this machine
+  if (!TEAMS && !['127.0.0.1', 'localhost', '::1'].includes(HOST)) {
+    console.error('Refusing to listen on ' + HOST + ' without DATABASE_URL: file mode has no login.');
+    process.exit(1);
+  }
+  http.createServer(handler).listen(PORT, HOST, () => {
+    console.log(`litepost running at http://localhost:${PORT}`);
+    console.log(TEAMS ? 'storage: postgres (accounts and teams enabled)' : `storage: files in ${root} (single local user)`);
+  });
+}

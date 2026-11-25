@@ -11,8 +11,24 @@ const h = (tag, props = {}, ...kids) => {
   return el;
 };
 const $ = (s) => document.querySelector(s);
-const api = async (url, opt) => (await fetch(url, opt)).json();
+// api call: sends the selected workspace, handles login and shows errors as a toast
+async function api(url, opt = {}) {
+  const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), 'X-Workspace': state.ws } });
+  // session expired: sign in again, then reload so nothing stale stays on screen
+  if (r.status === 401) {
+    await authScreen();
+    location.reload();
+    return new Promise(() => {});
+  }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (r.status !== 404) toast(data.error || 'Request failed');
+    throw new Error(data.error || 'request failed');
+  }
+  return data;
+}
 const put = (url, body) => api(url, { method: 'PUT', body: JSON.stringify(body) });
+const post = (url, body) => api(url, { method: 'POST', body: JSON.stringify(body) });
 
 // app state
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
@@ -23,6 +39,7 @@ const newReq = () => ({
 });
 const state = {
   items: [], folders: {}, env: { active: '', envs: {} }, cur: newReq(), curPath: null, histId: null,
+  ws: '', wsList: [], user: null, teams: false,
   reqTab: 'params', resTab: 'body', res: null, side: 'col', q: '', openDirs: new Set(),
 };
 
@@ -145,9 +162,9 @@ function dropdown({ id, cls = '', options, value, onchange }) {
 }
 
 // generic modal, resolves with the value of the clicked button
-function modal({ title, content, buttons, onOpen }) {
+function modal({ title, content, buttons, onOpen, cls = '' }) {
   return new Promise((resolve) => {
-    const dlg = h('dialog', { class: 'modal' });
+    const dlg = h('dialog', { class: 'modal ' + cls });
     const done = (v) => { dlg.close(); dlg.remove(); resolve(v); };
     dlg.append(h('div', { class: 'modal-title' }, title), content,
       h('div', { class: 'row-end' }, buttons.map((b) => h('button', { class: b.cls || '', onclick: () => done(b.value) }, b.label))));
@@ -172,8 +189,8 @@ const tell = (message, title = 'Notice') =>
     buttons: [{ label: 'OK', value: true, cls: 'primary', cancel: true }],
     onOpen: (d) => d.querySelector('.row-end button').focus(),
   });
-async function askText(title, { value = '', placeholder = '', ok = 'OK' } = {}) {
-  const input = h('input', { class: 'modal-input', value, placeholder, spellcheck: false });
+async function askText(title, { value = '', placeholder = '', ok = 'OK', type = 'text' } = {}) {
+  const input = h('input', { class: 'modal-input', type, value, placeholder, spellcheck: false });
   const r = await modal({
     title, content: input,
     buttons: [{ label: 'Cancel', value: null, cancel: true }, { label: ok, value: '\0ok', cls: 'primary' }],
@@ -378,11 +395,17 @@ async function send() {
   $('#send').textContent = 'Sending…';
   // draft lets the server keep the editor state in history
   const { missing, ...sent } = out;
-  const res = await api('/api/send', { method: 'POST', body: JSON.stringify({ ...sent, draft: state.cur }) });
+  let res;
+  try {
+    res = await api('/api/send', { method: 'POST', body: JSON.stringify({ ...sent, draft: state.cur }) });
+  } catch {
+    $('#send').textContent = 'Send';
+    return applyRole();
+  }
   state.histId = null;
   state.res = { ...res, req: sent };
-  $('#send').disabled = false;
   $('#send').textContent = 'Send';
+  applyRole();
   renderRes();
   if (state.side === 'hist') renderSide();
 }
@@ -772,6 +795,208 @@ async function importFiles(files) {
   await tell(msgs.join('\n'), 'Import done');
 }
 
+// ---------- accounts ----------
+
+// sign in or create an account, resolves with the user
+let authP = null;
+function authScreen() {
+  return (authP ||= new Promise(async (resolve) => {
+    const info = await fetch('/api/session').then((r) => r.json());
+    let signup = info.firstUser;
+    const dlg = h('dialog', { class: 'modal auth' });
+    dlg.addEventListener('cancel', (e) => e.preventDefault());
+    const draw = () => {
+      const name = h('input', { class: 'modal-input', placeholder: 'Name', autocomplete: 'name' });
+      const email = h('input', { class: 'modal-input', type: 'email', placeholder: 'Email', autocomplete: 'username' });
+      const pass = h('input', { class: 'modal-input', type: 'password', placeholder: signup ? 'Password (at least 8 characters)' : 'Password', autocomplete: signup ? 'new-password' : 'current-password' });
+      const err = h('p', { class: 'form-err' });
+      const go = h('button', { class: 'primary' }, signup ? 'Create account' : 'Sign in');
+      // submit to the login or signup route
+      const submit = async () => {
+        err.textContent = '';
+        go.disabled = true;
+        try {
+          const r = await fetch(signup ? '/api/signup' : '/api/login', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name: name.value, email: email.value, password: pass.value }),
+          });
+          const d = await r.json();
+          if (!r.ok) return (err.textContent = d.error || 'Something went wrong');
+          state.user = d.user;
+          dlg.close();
+          dlg.remove();
+          authP = null;
+          resolve(d.user);
+        } finally {
+          go.disabled = false;
+        }
+      };
+      go.onclick = submit;
+      dlg.querySelectorAll('input').forEach((i) => i.removeEventListener?.('keydown', null));
+      dlg.replaceChildren(
+        h('div', { class: 'modal-title' }, signup ? (info.firstUser ? 'Create the first account' : 'Create account') : 'Sign in to litepost'),
+        h('div', { class: 'form-col' }, signup ? name : null, email, pass, err,
+          signup ? h('p', { class: 'note' }, info.firstUser ? 'This account becomes the owner. Later accounts can only join by invitation.' : 'Use the email address you were invited with.') : null),
+        h('div', { class: 'row-end' },
+          h('button', { onclick: () => { signup = !signup; draw(); } }, signup ? 'I have an account' : 'Create account'), go));
+      dlg.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); }));
+      setTimeout(() => (signup ? name : email).focus(), 0);
+    };
+    draw();
+    document.body.append(dlg);
+    dlg.showModal();
+  }));
+}
+
+// change password from the account menu
+async function changePassword() {
+  const cur = await askText('Current password', { type: 'password', ok: 'Next' });
+  if (!cur) return;
+  const next = await askText('New password (at least 8 characters)', { type: 'password', ok: 'Change' });
+  if (!next) return;
+  try {
+    await post('/api/password', { current: cur, next });
+    toast('Password changed');
+  } catch { /* error already shown */ }
+}
+
+// ---------- workspaces ----------
+
+const myRole = () => state.wsList.find((w) => w.id === state.ws)?.role || 'owner';
+
+// viewers can read but not send or save
+function applyRole() {
+  const ro = myRole() === 'viewer';
+  $('#send').disabled = ro;
+  $('#save').disabled = ro;
+  $('#send').title = $('#save').title = ro ? 'Viewers cannot change or send' : '';
+}
+
+// show the current workspace name on the switcher button
+function paintWs() {
+  const w = state.wsList.find((x) => x.id === state.ws);
+  $('#ws-btn .dd-label').textContent = w ? w.name : 'Workspace';
+}
+
+// load the workspace list and pick a valid current one
+async function refreshWs() {
+  let list = await api('/api/workspaces');
+  if (!list.length) list = [await post('/api/workspaces', { name: 'My workspace' })];
+  state.wsList = list;
+  if (!list.some((w) => w.id === state.ws)) state.ws = list[0].id;
+  try { localStorage.setItem('lp.ws', state.ws); } catch { /* storage blocked */ }
+  paintWs();
+}
+
+// switch workspace: reset the editor and reload everything for it
+async function switchWs(id) {
+  state.ws = id;
+  try { localStorage.setItem('lp.ws', id); } catch { /* storage blocked */ }
+  Object.assign(state, { cur: newReq(), curPath: null, histId: null, res: null, q: '', items: [], folders: {} });
+  state.openDirs.clear();
+  $('#q').value = '';
+  paintWs();
+  applyRole();
+  state.env = await api('/api/env');
+  renderEnv();
+  renderRes();
+  await loadTree();
+}
+
+// create, rename and delete workspaces
+async function newWorkspace() {
+  const name = await askText('New workspace', { placeholder: 'Project name', ok: 'Create' });
+  if (!name?.trim()) return;
+  try {
+    const w = await post('/api/workspaces', { name });
+    await refreshWs();
+    await switchWs(w.id);
+  } catch { /* error already shown */ }
+}
+async function renameWorkspace() {
+  const cur = state.wsList.find((w) => w.id === state.ws);
+  const name = await askText('Rename workspace', { value: cur.name, ok: 'Rename' });
+  if (!name?.trim() || name === cur.name) return;
+  try {
+    const r = await put('/api/workspaces', { name });
+    state.ws = r.id;
+    await refreshWs();
+  } catch { /* error already shown */ }
+}
+async function deleteWorkspace() {
+  const cur = state.wsList.find((w) => w.id === state.ws);
+  if (!(await ask(`Delete workspace "${cur.name}" with all its requests, environments and history? This cannot be undone.`, { title: 'Delete workspace', ok: 'Delete', danger: true }))) return;
+  try {
+    await api('/api/workspaces', { method: 'DELETE' });
+    state.ws = '';
+    await refreshWs();
+    await switchWs(state.ws);
+  } catch { /* error already shown */ }
+}
+
+// members dialog: list, change role, remove, invite by email
+async function membersDialog() {
+  const owner = myRole() === 'owner';
+  const list = h('div', { class: 'members' });
+  const draw = async () => {
+    const { members } = await api('/api/members');
+    list.replaceChildren(...members.map((m) =>
+      h('div', { class: 'mrow' },
+        h('div', { class: 'minfo' }, h('div', { class: 'mname' }, m.name || m.email),
+          h('div', { class: 'note' }, m.email + (m.joined ? '' : ' · invited, no account yet'))),
+        owner
+          ? dropdown({ options: ['owner', 'editor', 'viewer'], value: m.role, onchange: async (v) => { try { await put('/api/members', { email: m.email, role: v }); } catch { /* shown */ } draw(); } })
+          : h('span', { class: 'chip' }, m.role),
+        owner ? h('button', {
+          class: 'x', title: 'Remove', onclick: async () => {
+            if (!(await ask(`Remove ${m.email} from this workspace?`, { title: 'Remove member', ok: 'Remove', danger: true }))) return;
+            try { await api('/api/members?email=' + encodeURIComponent(m.email), { method: 'DELETE' }); } catch { /* shown */ }
+            draw();
+          },
+        }, '×') : null)));
+  };
+  // invite form, only owners can add people
+  let inviteRole = 'editor';
+  const email = h('input', { class: 'modal-input', type: 'email', placeholder: 'person@email.com', spellcheck: false });
+  const add = async () => {
+    if (!email.value.trim()) return;
+    try {
+      await put('/api/members', { email: email.value, role: inviteRole });
+      email.value = '';
+      toast('Member added');
+    } catch { /* shown */ }
+    draw();
+  };
+  email.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+  const form = owner
+    ? h('div', { class: 'invite' }, email, dropdown({ options: ['editor', 'viewer', 'owner'], value: 'editor', onchange: (v) => (inviteRole = v) }), h('button', { class: 'primary', onclick: add }, 'Add'))
+    : null;
+  await modal({
+    title: 'Members · ' + state.wsList.find((w) => w.id === state.ws).name, cls: 'wide',
+    content: h('div', {}, list, form, h('p', { class: 'note' },
+      'Owners manage members, editors change and send requests, viewers only read. Someone without an account signs up with the invited email. Everyone here sees the same environment values, including secrets.')),
+    buttons: [{ label: 'Close', value: true, cls: 'primary', cancel: true }],
+    onOpen: draw,
+  });
+}
+
+// workspace switcher menu
+function wsMenu(anchor) {
+  const owner = myRole() === 'owner';
+  popup(anchor, [
+    { header: 'Workspaces' },
+    ...state.wsList.map((w) => ({ label: w.name + (w.role === 'owner' ? '' : ` (${w.role})`), selected: w.id === state.ws, onpick: () => w.id !== state.ws && switchWs(w.id) })),
+    { header: 'Manage' },
+    { label: 'New workspace…', onpick: newWorkspace },
+    state.teams ? { label: 'Members…', onpick: membersDialog } : null,
+    owner ? { label: 'Rename…', onpick: renameWorkspace } : null,
+    owner ? { label: 'Delete…', danger: true, onpick: deleteWorkspace } : null,
+    state.teams ? { header: state.user?.email || 'Account' } : null,
+    state.teams ? { label: 'Change password…', onpick: changePassword } : null,
+    state.teams ? { label: 'Sign out', onpick: async () => { await post('/api/logout', {}); location.reload(); } } : null,
+  ], { matchWidth: true });
+}
+
 // ---------- wiring ----------
 
 // wire up static controls
@@ -785,6 +1010,9 @@ function init() {
     id: 'env', cls: 'env-dd', options: [{ value: '', label: 'No environment' }], value: '',
     onchange: async (v) => { state.env.active = v; await put('/api/env', state.env); },
   }));
+  // workspace switcher button
+  const wsBtn = h('button', { type: 'button', class: 'dd ws-dd', id: 'ws-btn', onclick: () => wsMenu(wsBtn) }, h('span', { class: 'dd-label' }, 'Workspace'), icon('chevron', 15));
+  $('#ws-slot').replaceWith(wsBtn);
   $('#url').oninput = (e) => (state.cur.url = e.target.value);
   $('#send').onclick = send;
   $('#save').onclick = save;
@@ -834,6 +1062,14 @@ function init() {
 // boot
 (async () => {
   init();
+  const info = await fetch('/api/session').then((r) => r.json());
+  if (info.error) return tell(info.error, 'Cannot start');
+  state.teams = info.teams;
+  state.user = info.user;
+  if (info.teams && !info.user) await authScreen();
+  try { state.ws = localStorage.getItem('lp.ws') || ''; } catch { /* storage blocked */ }
+  await refreshWs();
+  applyRole();
   state.env = await api('/api/env');
   renderEnv();
   renderReq();

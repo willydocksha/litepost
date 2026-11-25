@@ -190,3 +190,20 @@ button.danger-btn { background: var(--err); border-color: var(--err); color: #ff
 *::-webkit-scrollbar-thumb { background: var(--thumb); border: 3px solid transparent; background-clip: padding-box; border-radius: 10px; }
 *::-webkit-scrollbar-thumb:hover { background: var(--thumb-hover); border: 3px solid transparent; background-clip: padding-box; }
 @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--thumb) transparent; } }
+
+/* workspace switcher, accounts, members */
+.ws-row { padding: 0 8px 8px; }
+.ws-dd { width: 100%; }
+dialog.modal.wide { width: min(560px, 94vw); }
+.form-col { display: flex; flex-direction: column; gap: 8px; }
+.form-err { color: var(--err); margin: 0; min-height: 0; }
+.form-err:empty { display: none; }
+.members { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; max-height: 40vh; overflow: auto; }
+.mrow { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.minfo { flex: 1; min-width: 0; }
+.minfo .note { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mname { font-weight: 600; }
+.mrow .dd { min-width: 100px; }
+.invite { display: flex; gap: 8px; margin-bottom: 8px; }
+.invite .modal-input { flex: 1; }
+.invite .dd { min-width: 100px; }
