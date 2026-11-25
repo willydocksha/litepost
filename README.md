@@ -27,6 +27,9 @@ Options (environment variables):
 | `DATABASE_URL`   | empty         | Postgres connection string. Set it to switch to database mode        |
 | `SESSION_SECRET` | derived       | Optional key for signing login cookies                               |
 | `ALLOW_SIGNUP`   | `false`       | Database mode: allow anyone to create an account                     |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | empty | Enable "Continue with GitHub"                      |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | empty | Enable "Continue with Google"                      |
+| `APP_URL`        | request host  | Public URL, used to build the OAuth callback URL                     |
 | `LITEPOST_USER`  | empty         | MCP server, database mode: your account email                        |
 
 Variables can also live in `.env` or `.env.local` (see `.env.example`).
@@ -51,10 +54,27 @@ workspace/<workspace name>/
 
 - The first account created becomes the owner of a starter workspace
 - After that, signup is **invite only**: an owner adds an email under *Workspace menu > Members*, and that person signs up with the same email. Set `ALLOW_SIGNUP=true` to open signup to everyone
+- Sign in with **email and password**, **GitHub** or **Google**. Social login buttons appear when the provider's client id and secret are set (see below)
 - Roles per workspace: **owner** (manage members, rename and delete the workspace), **editor** (change requests and environments, send requests), **viewer** (read only)
 - A workspace always keeps at least one owner
 - Passwords are hashed with scrypt, sessions are signed httpOnly cookies, and an account is locked for 5 minutes after 5 wrong passwords
 - Everyone in a workspace sees the same environment values and history, including tokens
+
+### Setting up GitHub and Google login
+
+Create an OAuth app at each provider and use these callback URLs (replace the host with your own):
+
+| Provider | Where                                                               | Callback URL                                              |
+| -------- | ------------------------------------------------------------------- | --------------------------------------------------------- |
+| GitHub   | github.com/settings/developers > OAuth Apps > New                    | `https://<host>/api/auth/oauth/github/callback`           |
+| Google   | console.cloud.google.com > APIs & Services > Credentials > OAuth client (web) | `https://<host>/api/auth/oauth/google/callback` |
+
+For local testing use `http://localhost:4321/api/auth/oauth/<provider>/callback`. Put the ids and secrets in `.env.local` (or the Vercel environment variables).
+
+How social login behaves:
+- The provider must report a **verified email**. An existing account with the same email is signed in, so one person can use both a password and social login
+- A new account follows the same rule as email signup: first account, invited email, or `ALLOW_SIGNUP=true`
+- Accounts created through social login have no password until the user sets one from the account menu
 
 ## MCP server (AI assistant)
 

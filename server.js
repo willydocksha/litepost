@@ -144,6 +144,96 @@ const must = (role, min) => {
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// ---------- oauth (google and github) ----------
+
+const OAUTH = {
+  github: { id: 'GITHUB_CLIENT_ID', secret: 'GITHUB_CLIENT_SECRET', auth: 'https://github.com/login/oauth/authorize', scope: 'read:user user:email' },
+  google: { id: 'GOOGLE_CLIENT_ID', secret: 'GOOGLE_CLIENT_SECRET', auth: 'https://accounts.google.com/o/oauth2/v2/auth', scope: 'openid email profile' },
+};
+// providers that have both client id and secret configured
+const providers = () => (TEAMS ? Object.keys(OAUTH).filter((p) => process.env[OAUTH[p].id] && process.env[OAUTH[p].secret]) : []);
+
+// public origin used for the callback url
+const origin = (req) =>
+  (process.env.APP_URL || '').replace(/\/$/, '') || `${req.headers['x-forwarded-proto'] || 'http'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
+const redirect = (res, loc) => {
+  res.writeHead(302, { Location: loc, 'Cache-Control': 'no-store' });
+  res.end();
+};
+const getJson = async (url, init) => (await fetch(url, init)).json();
+
+// exchange the code and read a verified email and name from the provider
+async function oauthProfile(p, code, redirectUri) {
+  const cfg = OAUTH[p];
+  const client_id = process.env[cfg.id];
+  const client_secret = process.env[cfg.secret];
+  if (p === 'github') {
+    const tok = await getJson('https://github.com/login/oauth/access_token', {
+      method: 'POST', headers: { Accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify({ client_id, client_secret, code, redirect_uri: redirectUri }),
+    });
+    if (!tok.access_token) throw httpError(400, 'GitHub login failed, try again');
+    const H = { Authorization: 'Bearer ' + tok.access_token, 'User-Agent': 'litepost', Accept: 'application/vnd.github+json' };
+    const u = await getJson('https://api.github.com/user', { headers: H });
+    const emails = await getJson('https://api.github.com/user/emails', { headers: H });
+    const e = Array.isArray(emails) ? emails.find((x) => x.primary && x.verified) : null;
+    if (!e) throw httpError(400, 'your GitHub account has no verified primary email');
+    return { email: e.email.toLowerCase(), name: u.name || u.login || '' };
+  }
+  const tok = await getJson('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ code, client_id, client_secret, redirect_uri: redirectUri, grant_type: 'authorization_code' }),
+  });
+  if (!tok.access_token) throw httpError(400, 'Google login failed, try again');
+  const u = await getJson('https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: 'Bearer ' + tok.access_token } });
+  if (!u.email || !u.email_verified) throw httpError(400, 'your Google email is not verified');
+  return { email: u.email.toLowerCase(), name: u.name || '' };
+}
+
+// signup rule: first account, an invited email, or ALLOW_SIGNUP=true
+async function signupOpen(email) {
+  return (await store.userCount()) === 0 || (await store.hasInvite(email)) || process.env.ALLOW_SIGNUP === 'true';
+}
+const INVITE_ONLY = 'signup is invite only, ask a workspace owner to add your email';
+
+// oauth start and callback routes, always answer with a redirect
+async function oauthRoute(req, res, url, p, isCallback) {
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  const redirectUri = origin(req) + `/api/auth/oauth/${p}/callback`;
+  try {
+    if (!providers().includes(p)) throw httpError(404, 'this login method is not configured');
+    if (!isCallback) {
+      // state is signed and tied to a cookie so a forged callback is rejected
+      const n = crypto.randomBytes(16).toString('hex');
+      const q = new URLSearchParams({
+        client_id: process.env[OAUTH[p].id], redirect_uri: redirectUri, response_type: 'code', scope: OAUTH[p].scope,
+        state: sign({ n, p, exp: Date.now() + 10 * 60e3 }), ...(p === 'google' ? { prompt: 'select_account' } : {}),
+      });
+      res.setHeader('Set-Cookie', `lp_oauth=${n}; HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=600${secure}`);
+      return redirect(res, OAUTH[p].auth + '?' + q);
+    }
+    if (url.searchParams.get('error')) throw httpError(400, 'login was cancelled');
+    const st = verify(url.searchParams.get('state'));
+    if (!st || st.p !== p || st.n !== cookie(req, 'lp_oauth')) throw httpError(400, 'login expired, try again');
+    const prof = await oauthProfile(p, url.searchParams.get('code'), redirectUri);
+    // existing accounts sign in (the provider verified the email), new ones follow the signup rule
+    let user = await store.userByEmail(prof.email);
+    if (!user) {
+      if (!(await signupOpen(prof.email))) throw httpError(403, INVITE_ONLY);
+      // "!" marks an account without a password
+      user = await store.createUser({ email: prof.email, name: (prof.name || prof.email.split('@')[0]).slice(0, 60), passHash: '!' });
+      if (!(await store.listWorkspaces(user)).length) await store.createWorkspace(user, 'My workspace');
+    }
+    res.setHeader('Set-Cookie', [
+      `lp_session=${sign({ uid: user.id, exp: Date.now() + 30 * 864e5 })}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure}`,
+      `lp_oauth=; HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=0${secure}`,
+    ]);
+    redirect(res, '/');
+  } catch (e) {
+    redirect(res, '/?auth_error=' + encodeURIComponent(e.message));
+  }
+}
+
 // ---------- api routes ----------
 
 async function api(req, res, url) {
@@ -157,16 +247,16 @@ async function api(req, res, url) {
   if (pathname === '/api/session') {
     const user = await currentUser(req);
     const first = TEAMS ? (await store.userCount()) === 0 : false;
-    return json(res, 200, { teams: TEAMS, user, firstUser: first });
+    return json(res, 200, { teams: TEAMS, user, firstUser: first, providers: providers() });
   }
+  const om = pathname.match(/^\/api\/auth\/oauth\/(github|google)(\/callback)?$/);
+  if (TEAMS && om && m === 'GET') return oauthRoute(req, res, url, om[1], !!om[2]);
   if (TEAMS && pathname === '/api/signup' && m === 'POST') {
     const b = await readBody(req);
     const email = String(b.email || '').trim().toLowerCase();
     if (!EMAIL.test(email)) throw httpError(400, 'enter a valid email');
     if (String(b.password || '').length < 8) throw httpError(400, 'password needs at least 8 characters');
-    // signup is closed unless this is the first account, the email was invited, or ALLOW_SIGNUP=true
-    const open = (await store.userCount()) === 0 || (await store.hasInvite(email)) || process.env.ALLOW_SIGNUP === 'true';
-    if (!open) throw httpError(403, 'signup is invite only, ask a workspace owner to add your email');
+    if (!(await signupOpen(email))) throw httpError(403, INVITE_ONLY);
     if (await store.userByEmail(email)) throw httpError(409, 'this email is already registered');
     const user = await store.createUser({ email, name: String(b.name || '').trim().slice(0, 60) || email.split('@')[0], passHash: await hashPassword(b.password) });
     // new accounts without any invite get a starter workspace
@@ -198,7 +288,7 @@ async function api(req, res, url) {
   if (TEAMS && pathname === '/api/password' && m === 'POST') {
     const b = await readBody(req);
     const u = await store.userByEmail(user.email);
-    if (!(await checkPassword(String(b.current || ''), u.pass_hash))) throw httpError(400, 'current password is wrong');
+    if (u.pass_hash !== '!' && !(await checkPassword(String(b.current || ''), u.pass_hash))) throw httpError(400, 'current password is wrong');
     if (String(b.next || '').length < 8) throw httpError(400, 'password needs at least 8 characters');
     await store.setPassword(user.id, await hashPassword(b.next));
     return json(res, 200, { ok: true });

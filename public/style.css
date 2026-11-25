@@ -207,3 +207,7 @@ dialog.modal.wide { width: min(560px, 94vw); }
 .invite { display: flex; gap: 8px; margin-bottom: 8px; }
 .invite .modal-input { flex: 1; }
 .invite .dd { min-width: 100px; }
+.oauth-btn { display: flex; align-items: center; justify-content: center; height: 34px; border: 1px solid var(--line); border-radius: 6px; background: var(--btn); color: var(--text); text-decoration: none; font-weight: 600; }
+.oauth-btn:hover { background: var(--hover); }
+.or { text-align: center; color: var(--muted); font-size: 12px; margin: 2px 0 10px; }
+dialog.auth .form-col + .form-col, dialog.auth > .form-col { margin-bottom: 0; }

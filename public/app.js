@@ -799,6 +799,8 @@ async function importFiles(files) {
 
 // sign in or create an account, resolves with the user
 let authP = null;
+// message from a failed social login, read once from the url
+let authError = '';
 function authScreen() {
   return (authP ||= new Promise(async (resolve) => {
     const info = await fetch('/api/session').then((r) => r.json());
@@ -809,8 +811,15 @@ function authScreen() {
       const name = h('input', { class: 'modal-input', placeholder: 'Name', autocomplete: 'name' });
       const email = h('input', { class: 'modal-input', type: 'email', placeholder: 'Email', autocomplete: 'username' });
       const pass = h('input', { class: 'modal-input', type: 'password', placeholder: signup ? 'Password (at least 8 characters)' : 'Password', autocomplete: signup ? 'new-password' : 'current-password' });
-      const err = h('p', { class: 'form-err' });
+      const err = h('p', { class: 'form-err' }, authError);
+      authError = '';
       const go = h('button', { class: 'primary' }, signup ? 'Create account' : 'Sign in');
+      // social login buttons, only for providers configured on the server
+      const social = (info.providers || []).length
+        ? h('div', { class: 'form-col' },
+          ...info.providers.map((p) => h('a', { class: 'oauth-btn', href: '/api/auth/oauth/' + p }, 'Continue with ' + (p === 'github' ? 'GitHub' : 'Google'))),
+          h('div', { class: 'or' }, 'or use email'))
+        : null;
       // submit to the login or signup route
       const submit = async () => {
         err.textContent = '';
@@ -835,6 +844,7 @@ function authScreen() {
       dlg.querySelectorAll('input').forEach((i) => i.removeEventListener?.('keydown', null));
       dlg.replaceChildren(
         h('div', { class: 'modal-title' }, signup ? (info.firstUser ? 'Create the first account' : 'Create account') : 'Sign in to litepost'),
+        social,
         h('div', { class: 'form-col' }, signup ? name : null, email, pass, err,
           signup ? h('p', { class: 'note' }, info.firstUser ? 'This account becomes the owner. Later accounts can only join by invitation.' : 'Use the email address you were invited with.') : null),
         h('div', { class: 'row-end' },
@@ -1066,6 +1076,12 @@ function init() {
   if (info.error) return tell(info.error, 'Cannot start');
   state.teams = info.teams;
   state.user = info.user;
+  // a failed social login comes back as ?auth_error=
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('auth_error')) {
+    authError = qs.get('auth_error');
+    history.replaceState(null, '', location.pathname);
+  }
   if (info.teams && !info.user) await authScreen();
   try { state.ws = localStorage.getItem('lp.ws') || ''; } catch { /* storage blocked */ }
   await refreshWs();
