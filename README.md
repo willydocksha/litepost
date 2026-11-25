@@ -126,7 +126,7 @@ Every tool that changes data defaults to `dry_run: true` and only previews. The 
 Click the import icon in the sidebar and pick the exported `collections.json` and/or `environments.json` (both at once is fine).
 
 - Nested folders, requests, params, headers and bodies (JSON, text, urlencoded, multipart) are kept
-- `<<VAR>>` variables work, environments are merged into `workspace/environments.json`
+- `<<VAR>>` variables work, environments are merged into the current workspace
 - Folder level auth and headers are kept and inherited
 - Auth types supported: none, inherit, bearer, basic, API key. OAuth2, digest and AWS are not supported yet and are set to none (the import summary tells you how many)
 - Multipart file fields are skipped (files cannot be exported), scripts are not imported
