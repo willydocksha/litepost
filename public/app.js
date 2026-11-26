@@ -897,9 +897,24 @@ async function saveEnv() {
 // ---------- import ----------
 
 // import hoppscotch, postman or insomnia export files chosen by the user
+// full screen loading overlay, returns a function to update text and one to close
+function busy(text) {
+  const label = h('div', { class: 'busy-t' }, text);
+  const el = h('div', { class: 'busy' }, h('div', { class: 'busy-box' }, h('div', { class: 'spin' }), label));
+  document.body.append(el);
+  // let the browser paint before heavy work starts
+  const painted = new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
+  return { painted, set: (t) => { label.textContent = t; }, done: () => el.remove() };
+}
+
 async function importFiles(files) {
   const msgs = [];
+  const bz = busy('Reading files…');
+  await bz.painted;
+  let n = 0;
   for (const f of files) {
+    n++;
+    bz.set(files.length > 1 ? `Importing ${f.name} (${n}/${files.length})…` : `Importing ${f.name}…`);
     try {
       const text = await f.text();
       // only json exports are supported, tell the user what to export instead
@@ -923,13 +938,18 @@ async function importFiles(files) {
       msgs.push(`${f.name}: failed (${e.message})`);
     }
   }
-  state.env = await api('/api/env');
-  renderEnv();
-  await loadTree();
-  // refresh the open env table so imported values show up
-  if ($('#env-dialog').open) {
-    loadEnvDraft();
-    drawEnv();
+  bz.set('Refreshing…');
+  try {
+    state.env = await api('/api/env');
+    renderEnv();
+    await loadTree();
+    // refresh the open env table so imported values show up
+    if ($('#env-dialog').open) {
+      loadEnvDraft();
+      drawEnv();
+    }
+  } finally {
+    bz.done();
   }
   await tell(msgs.join('\n'), 'Import done');
 }
@@ -1184,6 +1204,11 @@ function exportMenu(anchor) {
   const stamp = new Date().toISOString().slice(0, 10);
   const slug = ws.replace(/[^\w.-]+/g, '-');
   const run = (what) => async () => {
+    const bz = busy('Preparing export…');
+    await bz.painted;
+    try { await doExport(what); } finally { bz.done(); }
+  };
+  const doExport = async (what) => {
     // always export fresh data
     const [items, folders, env] = await Promise.all([api('/api/tree'), api('/api/folders'), api('/api/env')]);
     if (what === 'postman') {

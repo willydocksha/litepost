@@ -337,3 +337,9 @@ dialog.auth::backdrop { background: #0b1020; }
 
 #req-tabs { cursor: pointer; }
 #req-tabs button { cursor: pointer; }
+
+/* busy overlay */
+.busy { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; background: rgba(5,8,16,.55); backdrop-filter: blur(2px); }
+.busy-box { display: flex; align-items: center; gap: 12px; padding: 16px 22px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0,0,0,.4); font-weight: 600; max-width: 80vw; }
+.spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--accent); animation: lp-spin .7s linear infinite; flex: none; }
+@keyframes lp-spin { to { transform: rotate(360deg); } }
