@@ -27,13 +27,15 @@
       <input type="file" id="file" accept=".json,application/json" multiple hidden>
     </div>
     <div id="side-body"></div>
+    <!-- signed in user, only in database mode -->
+    <div class="side-foot" id="acct"></div>
   </aside>
 
   <!-- main area -->
   <main>
     <header>
       <span class="grow"></span>
-      <span class="envlabel">Env</span>
+      <span class="envlabel">Environment</span>
       <span id="env-slot"></span>
       <button id="env-edit">Manage envs</button>
     </header>

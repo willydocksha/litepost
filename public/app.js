@@ -59,9 +59,18 @@ const ICONS = {
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
   fill: '<path d="M4 12h11m0 0-4-4m4 4-4 4M20 5v14"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3"/>',
+  env: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
 };
 const svg = (n, size = 17) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
 const icon = (n, size) => h('span', { class: 'ico', innerHTML: svg(n, size) });
+// friendly empty state with icon, title and hint
+const emptyState = (ic, title, hint) =>
+  h('div', { class: 'empty' }, h('div', { class: 'empty-ico' }, icon(ic, 26)), h('div', { class: 'empty-t' }, title), hint ? h('div', { class: 'empty-h' }, hint) : null);
 
 // ---------- shared ui: popup, dropdown, modal, toast ----------
 
@@ -289,8 +298,11 @@ function renderReq() {
   $('#method').set(r.method);
   $('#url').value = r.url;
   const tabs = ['params', 'headers', 'body', 'auth'];
+  // tabs show how many rows are set
+  const count = (t) => (t === 'params' || t === 'headers' ? r[t].filter((x) => x.on && x.key).length : 0);
   $('#req-tabs').replaceChildren(...tabs.map((t) =>
-    h('button', { class: t === state.reqTab ? 'on' : '', onclick: () => { state.reqTab = t; renderReq(); } }, t[0].toUpperCase() + t.slice(1))));
+    h('button', { class: t === state.reqTab ? 'on' : '', onclick: () => { state.reqTab = t; renderReq(); } }, t[0].toUpperCase() + t.slice(1),
+      count(t) ? h('span', { class: 'badge' }, String(count(t))) : null)));
   const body = $('#req-body');
   body.replaceChildren();
   const inh = inherited();
@@ -434,12 +446,13 @@ function renderRes() {
   const body = $('#res-body');
   meta.replaceChildren();
   body.replaceChildren();
-  if (!res) return body.append(h('div', { class: 'empty' }, 'Hit Send to get a response'));
+  if (!res) return body.append(emptyState('send', 'No response yet', 'Enter a URL and press Send, or use Cmd/Ctrl + Enter'));
   if (res.error) meta.append(h('span', { class: 'pill s0' }, 'Error'), h('span', {}, res.time + ' ms'));
   else {
     meta.append(h('span', { class: 'pill s' + String(res.status)[0] }, `${res.status} ${res.statusText}`),
-      h('span', {}, res.time + ' ms'), h('span', {}, fmtSize(res.size)),
-      h('button', { onclick: () => navigator.clipboard.writeText(res.body).then(() => toast('Body copied')) }, 'Copy body'));
+      h('span', { class: 'stat' }, 'Time ', h('b', {}, res.time + ' ms')), h('span', { class: 'stat' }, 'Size ', h('b', {}, fmtSize(res.size))),
+      h('span', { class: 'grow' }),
+      h('button', { class: 'ghost', onclick: () => navigator.clipboard.writeText(res.body).then(() => toast('Body copied')) }, icon('copy', 14), 'Copy body'));
   }
   if (res.at) meta.append(h('span', { class: 'chip', title: new Date(res.at).toLocaleString() }, 'From history · ' + ago(res.at)));
   if (state.resTab === 'request') return body.append(h('pre', {}, reqText(res.req)));
@@ -449,8 +462,17 @@ function renderRes() {
   }
   // pretty print json when possible
   let text = res.body;
-  try { text = JSON.stringify(JSON.parse(res.body), null, 2); } catch { /* keep raw text */ }
-  body.append(h('pre', {}, text + (res.truncated ? '\n\n… truncated' : '')));
+  let isJson = false;
+  try { text = JSON.stringify(JSON.parse(res.body), null, 2); isJson = true; } catch { /* keep raw text */ }
+  const pre = h('pre', {});
+  // color json tokens, text is escaped first so nothing from the response runs as html
+  if (isJson && text.length < 400000) {
+    const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    pre.innerHTML = esc.replace(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
+      (m, s, colon, kw, num) => (s ? `<span class="${colon ? 'jk' : 'js'}">${s}</span>${colon || ''}` : kw ? `<span class="jb">${m}</span>` : `<span class="jn">${m}</span>`));
+  } else pre.textContent = text;
+  if (res.truncated) pre.append('\n\n… truncated');
+  body.append(pre);
 }
 
 // copy current request as curl command
@@ -590,7 +612,7 @@ async function renderHistory(box) {
   const list = await api('/api/history');
   if (state.side !== 'hist') return;
   box.replaceChildren();
-  if (!list.length) return box.append(h('div', { class: 'empty' }, 'No history yet.\nSend a request to see it here.'));
+  if (!list.length) return box.append(emptyState('clock', 'No history yet', 'Requests you send show up here'));
   box.append(h('div', { class: 'hbar' }, h('span', { class: 'grow' }, `${list.length} requests`),
     h('button', {
       onclick: async () => {
@@ -633,12 +655,12 @@ async function renderSide() {
   const box = $('#side-body');
   if (state.side === 'hist') return renderHistory(box);
   box.replaceChildren();
-  if (!state.items.length) return box.append(h('div', { class: 'empty' }, 'No saved requests.\nSave one or use Import.'));
+  if (!state.items.length) return box.append(emptyState('box', 'No saved requests', 'Press Save on a request, or import from Postman, Insomnia or Hoppscotch'));
   // search mode shows a flat filtered list
   const q = state.q.trim().toLowerCase();
   if (q) {
     const hits = state.items.filter((it) => (it.path + ' ' + (it.data.name || '') + ' ' + (it.data.url || '')).toLowerCase().includes(q));
-    if (!hits.length) return box.append(h('div', { class: 'empty' }, 'No match'));
+    if (!hits.length) return box.append(emptyState('box', 'No match', 'Try a different search'));
     return box.append(...hits.slice(0, 200).map((it) => reqRow(it, true)),
       hits.length > 200 ? h('div', { class: 'empty' }, `${hits.length - 200} more, refine your search`) : null);
   }
@@ -1089,6 +1111,33 @@ function wsMenu(anchor) {
   ], { matchWidth: true });
 }
 
+// account button at the bottom of the sidebar, shows who is signed in
+function renderAccount() {
+  const slot = $('#acct');
+  if (!slot) return;
+  slot.replaceChildren();
+  slot.style.display = state.teams && state.user ? '' : 'none';
+  if (!state.teams || !state.user) return;
+  const nm = state.user.name || state.user.email;
+  const btn = h('button', { type: 'button', class: 'acct-btn', title: state.user.email, onclick: () => acctMenu(btn) },
+    h('span', { class: 'avatar' }, (nm[0] || '?').toUpperCase()),
+    h('span', { class: 'acct-t' }, h('b', {}, nm), h('small', {}, state.user.email)),
+    icon('chevron', 15));
+  const out = h('button', { type: 'button', class: 'ib acct-out', title: 'Sign out', onclick: signOut }, icon('logout', 17));
+  slot.append(btn, out);
+}
+async function signOut() {
+  await post('/api/logout', {});
+  location.reload();
+}
+function acctMenu(anchor) {
+  popup(anchor, [
+    { header: state.user?.email || 'Account' },
+    { label: 'Change password…', onpick: changePassword },
+    { label: 'Sign out', danger: true, onpick: signOut },
+  ], { matchWidth: true });
+}
+
 // ---------- wiring ----------
 
 // wire up static controls
@@ -1160,13 +1209,17 @@ function init() {
   if (info.error) return tell(info.error, 'Cannot start');
   state.teams = info.teams;
   state.user = info.user;
+  renderAccount();
   // a failed social login comes back as ?auth_error=
   const qs = new URLSearchParams(location.search);
   if (qs.get('auth_error')) {
     authError = qs.get('auth_error');
     history.replaceState(null, '', location.pathname);
   }
-  if (info.teams && !info.user) await authScreen();
+  if (info.teams && !info.user) {
+    await authScreen();
+    renderAccount();
+  }
   try { state.ws = localStorage.getItem('lp.ws') || ''; } catch { /* storage blocked */ }
   await refreshWs();
   applyRole();
