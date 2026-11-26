@@ -1359,6 +1359,25 @@ async function renderSide() {
   box.append(...renderNode(buildTree(state.items), ''));
 }
 
+// drag the edge of the sidebar to resize it, width is remembered
+(function sideResize() {
+  const grip = $('#side-grip');
+  const set = (w) => document.body.style.setProperty('--side-w', w ? Math.round(w) + 'px' : '');
+  try { set(+localStorage.getItem('lp.sidew') || 0); } catch { /* storage blocked */ }
+  grip.onpointerdown = (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add('resizing');
+    grip.onpointermove = (m) => set(Math.min(Math.max(m.clientX, 220), Math.min(640, innerWidth - 360)));
+    grip.onpointerup = () => {
+      grip.onpointermove = grip.onpointerup = null;
+      document.body.classList.remove('resizing');
+      try { localStorage.setItem('lp.sidew', parseInt(document.body.style.getPropertyValue('--side-w')) || ''); } catch { /* ignore */ }
+    };
+  };
+  grip.ondblclick = () => { set(0); try { localStorage.removeItem('lp.sidew'); } catch { /* ignore */ } };
+})();
+
 // ---------- environments ----------
 
 // refresh the env dropdown in the header

@@ -24,7 +24,7 @@
 
 /* base layout */
 * { box-sizing: border-box; }
-body { margin: 0; height: 100vh; display: grid; grid-template-columns: 300px 1fr; background: var(--bg); color: var(--text); font: 13.5px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+body { margin: 0; height: 100vh; display: grid; grid-template-columns: var(--side-w, 300px) 1fr; background: var(--bg); color: var(--text); font: 13.5px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
 code, pre, textarea, #url { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 main { display: flex; flex-direction: column; min-width: 0; padding: 14px 18px 18px; gap: 12px; overflow: hidden; }
 
@@ -55,7 +55,7 @@ button.ghost { display: inline-flex; align-items: center; gap: 6px; background: 
 button.ghost:hover { color: var(--text); background: var(--hover); }
 
 /* sidebar */
-#side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
+#side { position: relative; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 16px 16px 12px; font-size: 16px; font-weight: 800; letter-spacing: -.2px; }
 .brand img { width: 28px; height: 28px; }
 .side-tabs { display: flex; gap: 2px; margin: 0 12px 10px; padding: 3px; background: var(--inset); border: 1px solid var(--line); border-radius: 10px; }
@@ -474,3 +474,9 @@ body.hist-on main > .bar, body.hist-on #url-prev, body.hist-on main > .panel { d
 .res-head #res-meta .grow { flex: 1; }
 .res-head #res-meta .chip { flex: none; }
 .res-head + #res-body { padding-top: 12px; }
+
+/* drag handle to resize the sidebar */
+#side-grip { position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; z-index: 5; }
+#side-grip:hover, body.resizing #side-grip { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing iframe { pointer-events: none; }
