@@ -60,11 +60,14 @@
     <!-- request bar -->
     <div class="bar">
       <span id="method-slot"></span>
-      <input id="url" placeholder="https://api.example.com/path or {{baseUrl}}/path" spellcheck="false">
+      <div class="urlwrap"><div id="url-hl" aria-hidden="true"></div><input id="url" placeholder="https://api.example.com/path or {{baseUrl}}/path" spellcheck="false" autocomplete="off"></div>
       <button id="send" class="primary">Send</button>
       <button id="save">Save</button>
       <button id="curl" title="copy as cURL">cURL</button>
     </div>
+
+    <!-- resolved url, only shown when the url uses variables -->
+    <div id="url-prev" hidden></div>
 
     <!-- request editor -->
     <section class="panel">

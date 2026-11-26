@@ -310,6 +310,39 @@ const sub = (s) => {
 // find unresolved variables left in a string
 const unresolved = (s) => [...String(s).matchAll(/(?:\{\{|<<)\s*([\w.-]+)\s*(?:\}\}|>>)/g)].map((m) => m[1]);
 
+// ---------- variable highlighting in the url ----------
+const VAR_G = /(\{\{|<<)\s*([\w.-]+)\s*(\}\}|>>)/g;
+const syncUrl = () => { $('#url-hl').scrollLeft = $('#url').scrollLeft; };
+
+// color {{vars}} green when the active environment has them, red when not, and show the resolved url
+function paintUrl() {
+  const text = $('#url').value;
+  const vars = state.env.envs[state.env.active] || {};
+  const hl = $('#url-hl');
+  const prev = $('#url-prev');
+  hl.replaceChildren();
+  prev.replaceChildren();
+  let last = 0;
+  const missing = [];
+  let found = 0;
+  const resolved = [];
+  for (const m of text.matchAll(VAR_G)) {
+    const ok = m[2] in vars;
+    hl.append(text.slice(last, m.index), h('span', { class: ok ? 'v-ok' : 'v-miss' }, m[0]));
+    resolved.push(text.slice(last, m.index), ok ? h('span', { class: 'v-ok' }, vars[m[2]] || '(empty)') : h('span', { class: 'v-miss' }, m[0]));
+    if (ok) found++; else missing.push(m[2]);
+    last = m.index + m[0].length;
+  }
+  hl.append(text.slice(last));
+  syncUrl();
+  if (!found && !missing.length) return (prev.hidden = true);
+  resolved.push(text.slice(last));
+  const note = !state.env.active ? 'No environment selected, pick one at the top right'
+    : missing.length ? `Not found in "${state.env.active}": ${[...new Set(missing)].join(', ')}` : `All variables found in "${state.env.active}"`;
+  prev.append(h('span', { class: 'pv-url' }, ...resolved), h('span', { class: 'pv-note ' + (missing.length ? 'bad' : 'good') }, note));
+  prev.hidden = false;
+}
+
 // resolve auth and headers inherited from parent folders of the current request
 function inherited() {
   const parts = (state.curPath || '').split('/');
@@ -547,6 +580,7 @@ function renderReq() {
   const r = state.cur;
   $('#method').set(r.method);
   $('#url').value = r.url;
+  paintUrl();
   const tabs = ['params', 'headers', 'body', 'auth'];
   // tabs show how many rows are set
   const count = (t) => (t === 'params' || t === 'headers' ? r[t].filter((x) => x.on && x.key).length : 0);
@@ -606,7 +640,17 @@ function renderReq() {
           h('button', { class: 'fmt', title: 'Format JSON (Cmd/Ctrl+Shift+F)', onclick: fmt }, icon('wand', 15), 'Format'));
         ta.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); fmt(); } });
       }
-      body.append(ta);
+      // variables used in the body and whether the environment has them
+      const note = h('div', { class: 'var-note' });
+      const paintNote = () => {
+        const vars = state.env.envs[state.env.active] || {};
+        const names = [...new Set([...ta.value.matchAll(VAR_G)].map((m) => m[2]))];
+        note.replaceChildren(...names.map((n) => h('span', { class: n in vars ? 'v-ok' : 'v-miss', title: n in vars ? 'Found in the environment' : state.env.active ? `Not in "${state.env.active}"` : 'No environment selected' }, (n in vars ? '✓ ' : '✗ ') + n)));
+        note.hidden = !names.length;
+      };
+      ta.addEventListener('input', paintNote);
+      paintNote();
+      body.append(ta, note);
     }
     if (r.body.type === 'form') body.append(kvEditor(r.body.form));
     if (r.body.type === 'multipart') body.append(mpEditor(r.body.form));
@@ -1126,6 +1170,7 @@ async function renderSide() {
 // refresh the env dropdown in the header
 function renderEnv() {
   if (state.env.active && !(state.env.active in state.env.envs)) state.env.active = '';
+  paintUrl();
   $('#env').setOptions([{ value: '', label: 'No environment' }, ...Object.keys(state.env.envs).map((k) => ({ value: k, label: k }))]);
   $('#env').set(state.env.active);
 }
@@ -1944,12 +1989,14 @@ function init() {
   }));
   $('#env-slot').replaceWith(dropdown({
     id: 'env', cls: 'env-dd', options: [{ value: '', label: 'No environment' }], value: '',
-    onchange: async (v) => { state.env.active = v; await put('/api/env', state.env); },
+    onchange: async (v) => { state.env.active = v; paintUrl(); await put('/api/env', state.env); },
   }));
   // workspace switcher button
   const wsBtn = h('button', { type: 'button', class: 'dd ws-dd', id: 'ws-btn', onclick: () => wsMenu(wsBtn) }, h('span', { class: 'dd-label' }, 'Workspace'), icon('chevron', 15));
   $('#ws-slot').replaceWith(wsBtn);
-  $('#url').oninput = (e) => (state.cur.url = e.target.value);
+  $('#url').oninput = (e) => { state.cur.url = e.target.value; paintUrl(); };
+  // keep the colored layer scrolled with the input
+  for (const ev of ['keyup', 'click', 'focus', 'mouseup', 'scroll']) $('#url').addEventListener(ev, () => requestAnimationFrame(syncUrl));
   // pasting a curl command fills the whole request
   $('#url').addEventListener('paste', (e) => {
     const t = (e.clipboardData?.getData('text') || '').trim();
