@@ -1187,6 +1187,7 @@ function renderNode(n, prefix) {
             ['New request here', () => open(null, newReq(), null, p + '/')],
             ['New subfolder…', () => newFolder(p)],
             ['Rename…', () => renameFolder(p)],
+            ['Export…', () => exportMenu(p)],
             ['Delete folder', () => delFolder(p), true],
           ]); },
         }, icon('kebab'))),
@@ -1869,8 +1870,10 @@ function insomniaExport(ws, items, folders, envs) {
 }
 
 // export dialog: pick what to download for the current workspace
-function exportMenu() {
-  const ws = state.wsList.find((w) => w.id === state.ws)?.name || 'workspace';
+function exportMenu(folder = '') {
+  const wsName = state.wsList.find((w) => w.id === state.ws)?.name || 'workspace';
+  // a folder export carries only that folder, named after it
+  const ws = folder ? folder.split('/').pop() : wsName;
   const stamp = new Date().toISOString().slice(0, 10);
   const slug = ws.replace(/[^\w.-]+/g, '-');
   // run each picked export one after another under one loading overlay
@@ -1886,7 +1889,15 @@ function exportMenu() {
   };
   const doExport = async (what) => {
     // always export fresh data
-    const [items, folders, env] = await Promise.all([api('/api/tree'), api('/api/folders'), api('/api/env')]);
+    let [items, folders, env] = await Promise.all([api('/api/tree'), api('/api/folders'), api('/api/env')]);
+    if (folder) {
+      // keep the folder and everything under it, paths start at the folder itself
+      const inside = (p) => p === folder || p.startsWith(folder + '/');
+      const cut = folder.includes('/') ? folder.lastIndexOf('/') + 1 : 0;
+      items = items.filter((r) => inside(r.path)).map((r) => ({ ...r, path: r.path.slice(cut) }));
+      folders = Object.fromEntries(Object.entries(folders).filter(([p]) => inside(p)).map(([p, m]) => [p.slice(cut), m]));
+      env = { envs: {} };
+    }
     if (what === 'postman') {
       if (!items.length) return toast('No saved requests to export');
       download(`${slug}-postman-${stamp}.json`, JSON.stringify(postmanCollection(ws, items, folders), null, 2));
@@ -1906,7 +1917,15 @@ function exportMenu() {
     toast('Exported. The file may contain tokens, keep it private');
   };
   // one modal for every export entry point, pick a format then confirm
-  const groups = [
+  const groups = folder ? [
+    ['litepost format, import it back here or share it with another litepost user', [
+      ['col', 'This folder', 'Requests and subfolders'],
+    ]],
+    ['For other tools', [
+      ['postman', 'Postman', 'Collection v2.1'],
+      ['insomnia', 'Insomnia', 'Export v4'],
+    ]],
+  ] : [
     ['litepost format, import it back here or share it with another litepost user', [
       ['all', 'Everything', 'Requests, folders and environments'],
       ['col', 'Collections only', 'Requests and folders, no environments'],
@@ -1918,7 +1937,7 @@ function exportMenu() {
     ]],
   ];
   // radio buttons, one format at a time
-  let pick = 'all';
+  let pick = folder ? 'col' : 'all';
   const body = h('div', { class: 'xp' }, groups.map(([title, opts]) => h('div', {},
     h('div', { class: 'menu-h' }, title),
     h('div', { class: 'xrow' }, opts.map(([key, name, desc]) => h('label', { class: 'xopt' },
@@ -1926,7 +1945,7 @@ function exportMenu() {
       h('span', { class: 'xtxt' }, h('b', {}, name), h('small', {}, desc))))))),
   h('p', { class: 'note' }, 'The file may contain tokens and secrets. Check it before you share it.'));
   modal({
-    title: 'Export', content: body, cls: 'wide xport',
+    title: folder ? `Export folder “${ws}”` : 'Export', content: body, cls: 'wide xport',
     buttons: [{ label: 'Cancel', value: null, cancel: true }, { label: 'Export', value: 'go', cls: 'primary' }],
   }).then((v) => { if (v === 'go') runAll([pick]); });
 }
