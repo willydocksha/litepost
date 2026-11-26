@@ -81,7 +81,11 @@ async function doSend(r) {
       if (r.multipart) {
         // multipart: let fetch set the boundary itself
         const fd = new FormData();
-        r.multipart.forEach((f) => fd.append(f.key, f.value));
+        r.multipart.forEach((f) => {
+          // file rows carry base64 data from the browser
+          if (f.file?.data) fd.append(f.key, new Blob([Buffer.from(f.file.data, 'base64')], { type: f.file.type || 'application/octet-stream' }), f.file.name || 'file');
+          else fd.append(f.key, f.value ?? '');
+        });
         init.body = fd;
         for (const k of Object.keys(init.headers)) if (k.toLowerCase() === 'content-type') delete init.headers[k];
       } else if (r.body) {

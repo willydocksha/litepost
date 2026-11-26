@@ -29,7 +29,7 @@ async function api(url, opt = {}) {
   }
   return data;
 }
-const put = (url, body) => api(url, { method: 'PUT', body: JSON.stringify(body) });
+const put = (url, body) => api(url, { method: 'PUT', body: JSON.stringify(body, stripFile) });
 const post = (url, body) => api(url, { method: 'POST', body: JSON.stringify(body) });
 
 // app state
@@ -40,10 +40,36 @@ const newReq = () => ({
   auth: { type: 'inherit', token: '', user: '', pass: '', keyName: '', keyValue: '', addTo: 'HEADERS' },
 });
 const state = {
-  items: [], folders: {}, env: { active: '', envs: {} }, cur: newReq(), curPath: null, histId: null,
+  items: [], folders: {}, env: { active: '', envs: {} },
   ws: '', wsList: [], user: null, teams: false,
-  reqTab: 'params', resTab: 'body', res: null, side: 'col', q: '', openDirs: new Set(),
+  reqTab: 'params', resTab: 'body', side: 'col', q: '', openDirs: new Set(),
 };
+
+// ---------- tabs ----------
+// every open request is a tab; state.cur, curPath, histId and res always read and write the active tab
+let tabSeq = 0;
+let tabsReady = false;
+const stripFile = (k, v) => (k === 'fileData' ? undefined : v);
+// empty tail rows added by the editors do not count as changes
+const emptyRow = (x) => x && typeof x === 'object' && x.on === true && !x.key && !x.value && !x.fileName;
+const snap = (c) => JSON.stringify(c, (k, v) => (k === 'fileData' ? undefined : Array.isArray(v) ? v.filter((x) => !emptyRow(x)) : v));
+const normReq = (data) => {
+  const base = newReq();
+  const cur = { ...base, ...structuredClone(data) };
+  cur.body = { ...base.body, ...cur.body };
+  cur.auth = { ...base.auth, ...cur.auth };
+  return cur;
+};
+const mkTab = (data = newReq(), path = null, histId = null) => {
+  const cur = normReq(data);
+  return { id: ++tabSeq, cur, curPath: path, histId, res: null, sending: false, saved: snap(cur) };
+};
+state.tabs = [mkTab()];
+state.tab = state.tabs[0];
+for (const k of ['cur', 'curPath', 'histId', 'res']) {
+  Object.defineProperty(state, k, { get: () => state.tab[k], set: (v) => { state.tab[k] = v; }, enumerable: true });
+}
+const isDirty = (t) => t.saved !== snap(t.cur);
 
 // ---------- icons ----------
 
@@ -338,6 +364,63 @@ const field = (label, obj, key, type = 'text') =>
     h('input', { type, value: obj[key], oninput: (e) => (obj[key] = e.target.value) }));
 
 // labeled dropdown bound to obj.type, re-renders the editor on change
+// multipart rows: text or file, files are read in the browser and sent as base64
+const MAX_FILE = 12 * 1024 * 1024;
+const b64 = (f) => new Promise((ok, no) => {
+  const fr = new FileReader();
+  fr.onload = () => ok(String(fr.result).split(',')[1] || '');
+  fr.onerror = no;
+  fr.readAsDataURL(f);
+});
+function mpEditor(arr) {
+  const box = h('div');
+  // keep one empty row at the end
+  const tail = () => {
+    const l = arr[arr.length - 1];
+    if (!l || l.key || l.value || l.fileName) {
+      const row = { on: true, key: '', value: '', kind: 'text' };
+      arr.push(row);
+      box.append(rowEl(row));
+    }
+  };
+  const rowEl = (row) => {
+    const val = h('div', { class: 'mp-val' });
+    // value cell switches between a text input and a file button
+    const paint = () => {
+      val.replaceChildren();
+      if (row.kind === 'file') {
+        const pick = h('input', { type: 'file', hidden: true, onchange: async (e) => {
+          const f = e.target.files[0];
+          if (!f) return;
+          if (f.size > MAX_FILE) { e.target.value = ''; return toast(`File too large (max ${fmtSize(MAX_FILE)})`); }
+          row.fileName = f.name; row.fileType = f.type || 'application/octet-stream'; row.fileSize = f.size;
+          row.fileData = await b64(f);
+          paint(); tail(); refreshTabs();
+        } });
+        const lost = row.fileName && !row.fileData;
+        val.append(pick, h('button', { type: 'button', class: 'filebtn' + (lost ? ' warn' : ''), title: lost ? 'File contents are not saved, choose it again' : '', onclick: () => pick.click() },
+          row.fileName ? `${row.fileName}${row.fileData ? ' · ' + fmtSize(row.fileSize) : ' · choose again'}` : 'Choose file…'));
+      } else {
+        val.append(h('input', { placeholder: 'value', value: row.value, oninput: (e) => { row.value = e.target.value; tail(); } }));
+      }
+    };
+    paint();
+    return h('div', { class: 'kvrow mp' },
+      h('input', { type: 'checkbox', checked: row.on, onchange: (e) => (row.on = e.target.checked) }),
+      h('input', { placeholder: 'key', value: row.key, oninput: (e) => { row.key = e.target.value; tail(); } }),
+      val,
+      dropdown({ cls: 'mp-kind', options: [{ value: 'text', label: 'Text' }, { value: 'file', label: 'File' }], value: row.kind || 'text', onchange: (v) => { row.kind = v; paint(); } }),
+      h('button', { class: 'x', title: 'Remove row', onclick: () => { arr.splice(arr.indexOf(row), 1); draw(); } }, '×'));
+  };
+  const draw = () => {
+    box.replaceChildren();
+    arr.forEach((r) => box.append(rowEl(r)));
+    tail();
+  };
+  draw();
+  return box;
+}
+
 // ---------- json helpers (tolerate // comments and {{vars}}) ----------
 
 // remove // and /* */ comments, strings are left alone
@@ -405,9 +488,13 @@ function jsonFormat(src) {
   return lines.join('\n');
 }
 
+const TYPE_LABEL = {
+  none: 'None', json: 'JSON', text: 'Text', form: 'Form (URL-encoded)', multipart: 'Multipart (files)',
+  inherit: 'Inherit from folder', bearer: 'Bearer token', basic: 'Basic auth', apikey: 'API key',
+};
 const typeSelect = (obj, options) =>
   h('div', { class: 'field' }, h('label', { style: 'width:70px' }, 'Type'),
-    dropdown({ options, value: obj.type, onchange: (v) => { obj.type = v; renderReq(); } }));
+    dropdown({ options: options.map((o) => ({ value: o, label: TYPE_LABEL[o] || o })), value: obj.type, onchange: (v) => { obj.type = v; renderReq(); } }));
 
 // remember collapsed state
 const saveHide = () => { try { localStorage.setItem('lp-reqhide', state.reqHide ? '1' : ''); } catch {} };
@@ -514,13 +601,14 @@ function renderReq() {
         toast('JSON formatted');
       };
       if (r.body.type === 'json') {
-        body.firstChild.append(h('span', { class: 'grow' }),
+        body.firstChild.append(
           h('button', { class: 'fmt', title: 'Format JSON (Cmd/Ctrl+Shift+F)', onclick: fmt }, icon('wand', 15), 'Format'));
         ta.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); fmt(); } });
       }
       body.append(ta);
     }
-    if (r.body.type === 'form' || r.body.type === 'multipart') body.append(kvEditor(r.body.form));
+    if (r.body.type === 'form') body.append(kvEditor(r.body.form));
+    if (r.body.type === 'multipart') body.append(mpEditor(r.body.form));
   }
 }
 
@@ -575,21 +663,32 @@ function build() {
     body = rows.map((x) => encodeURIComponent(x.key) + '=' + encodeURIComponent(x.value)).join('&');
     if (!has('content-type')) setH('Content-Type', 'application/x-www-form-urlencoded');
   }
-  if (r.body.type === 'multipart') multipart = rows;
+  if (r.body.type === 'multipart') {
+    multipart = (r.body.form || []).filter((x) => x.on && x.key).map((x) => x.kind === 'file'
+      ? { key: sub(x.key), value: '', fileName: x.fileName, file: x.fileData ? { name: x.fileName, type: x.fileType, data: x.fileData } : null }
+      : { key: sub(x.key), value: sub(x.value) });
+  }
+  const lostFiles = (multipart || []).filter((f) => 'fileName' in f && !f.file).map((f) => f.key);
 
   // variables that no environment value could fill
   const missing = [...new Set(unresolved(url + JSON.stringify(headers)))];
-  return { method: r.method, url, headers, body, multipart, missing };
+  return { method: r.method, url, headers, body, multipart, missing, lostFiles };
 }
 
 // ---------- send and response ----------
 
 // send request and show response
 async function send() {
+  const tab = state.tab;
+  if (tab.sending) return;
   const out = build();
   if (!out.url) return;
   if (out.missing.length) {
     state.res = { error: `Unresolved variables: ${out.missing.join(', ')}. Pick an environment (top right) or define them.`, time: 0 };
+    return renderRes();
+  }
+  if (out.lostFiles.length) {
+    state.res = { error: `Choose the file again for: ${out.lostFiles.join(', ')}. File contents are not saved with the request.`, time: 0 };
     return renderRes();
   }
   // an empty variable in the host part leaves a url without host
@@ -597,22 +696,24 @@ async function send() {
     state.res = { error: `URL has no host (${out.url}). A variable used in the url is probably empty in the active environment "${state.env.active || 'none'}". Open Manage envs and fill it in.`, time: 0 };
     return renderRes();
   }
-  $('#send').disabled = true;
-  $('#send').textContent = 'Sending…';
+  tab.sending = true;
+  applyRole();
   // draft lets the server keep the editor state in history
-  const { missing, ...sent } = out;
+  const { missing, lostFiles, ...sent } = out;
   let res;
   try {
-    res = await api('/api/send', { method: 'POST', body: JSON.stringify({ ...sent, draft: state.cur }) });
+    res = await api('/api/send', { method: 'POST', body: JSON.stringify({ ...sent, draft: tab.cur }, stripFile) });
   } catch {
-    $('#send').textContent = 'Send';
+    tab.sending = false;
     return applyRole();
   }
-  state.histId = null;
-  state.res = { ...res, req: sent };
-  $('#send').textContent = 'Send';
+  tab.sending = false;
+  tab.histId = null;
+  // keep file contents out of memory once sent
+  tab.res = { ...res, req: { ...sent, multipart: sent.multipart?.map(({ file, ...f }) => (file ? { ...f, value: '@' + file.name } : f)) } };
   applyRole();
-  renderRes();
+  // the response belongs to the tab that sent it, it may not be the active one anymore
+  if (state.tab === tab) renderRes();
   if (state.side === 'hist') renderSide();
 }
 
@@ -622,7 +723,7 @@ const fmtSize = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 102
 // the request as it was sent, shown in the response panel
 function reqText(q) {
   let t = `${q.method} ${q.url}\n\n` + Object.entries(q.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n');
-  if (q.multipart) t += '\n\n[multipart/form-data]\n' + q.multipart.map((f) => `${f.key} = ${f.value}`).join('\n');
+  if (q.multipart) t += '\n\n[multipart/form-data]\n' + q.multipart.map((f) => `${f.key} = ${f.file ? '@' + f.file.name : f.fileName ? '@' + f.fileName : f.value}`).join('\n');
   else if (q.body) t += '\n\n' + q.body;
   return t;
 }
@@ -677,7 +778,7 @@ function copyCurl() {
     cmd += ` \\\n  -H ${q(k + ': ' + v)}`;
   }
   if (o.body) cmd += ` \\\n  --data-raw ${q(o.body)}`;
-  (o.multipart || []).forEach((f) => (cmd += ` \\\n  -F ${q(f.key + '=' + f.value)}`));
+  (o.multipart || []).forEach((f) => (cmd += ` \\\n  -F ${q(f.key + '=' + (f.file ? '@' + f.file.name : f.fileName ? '@' + f.fileName : f.value))}`));
   navigator.clipboard.writeText(cmd).then(() => toast('cURL copied'));
 }
 
@@ -686,21 +787,94 @@ function copyCurl() {
 // load a request into the editor, filling any missing fields from defaults
 function open(path, data, histId = null, prefix = '') {
   state.savePrefix = prefix;
-  const base = newReq();
-  const cur = { ...base, ...structuredClone(data) };
-  cur.body = { ...base.body, ...cur.body };
-  cur.auth = { ...base.auth, ...cur.auth };
-  state.cur = cur;
-  state.curPath = path;
-  state.histId = histId;
-  state.res = null;
+  // already open: just switch to it
+  const same = path ? state.tabs.find((t) => t.curPath === path) : histId ? state.tabs.find((t) => t.histId === histId) : null;
+  if (same) return activate(same);
+  // an untouched blank tab is reused instead of piling up
+  const cur = state.tab;
+  const blank = !cur.curPath && !cur.histId && !cur.res && !cur.sending && !isDirty(cur);
+  const nt = mkTab(data, path, histId);
+  if (blank) state.tabs[state.tabs.indexOf(cur)] = nt;
+  else state.tabs.push(nt);
+  activate(nt);
+}
+
+// switch the editor to a tab
+function activate(t) {
+  state.tab = t;
   // expand all parent folders so the request is visible in the tree
-  const parts = (path || '').split('/');
+  const parts = (t.curPath || '').split('/');
   parts.pop();
   parts.forEach((_, i) => state.openDirs.add(parts.slice(0, i + 1).join('/')));
   renderReq();
   renderRes();
   renderSide();
+  applyRole();
+  renderTabs(true);
+}
+
+async function closeTab(t) {
+  if (isDirty(t) && !(await ask(`Close "${tabName(t)}" without saving?`, { title: 'Unsaved changes', ok: 'Close', danger: true }))) return;
+  const i = state.tabs.indexOf(t);
+  if (i < 0) return;
+  state.tabs.splice(i, 1);
+  if (!state.tabs.length) state.tabs.push(mkTab());
+  if (state.tab === t) activate(state.tabs[Math.min(i, state.tabs.length - 1)]);
+  else renderTabs();
+}
+
+// close tabs whose request was deleted
+function dropTabs(pred) {
+  const keep = state.tabs.filter((t) => !pred(t));
+  if (keep.length === state.tabs.length) return;
+  const was = state.tab;
+  state.tabs = keep.length ? keep : [mkTab()];
+  if (!state.tabs.includes(was)) activate(state.tabs[0]);
+  else renderTabs();
+}
+
+const tabName = (t) => (t.curPath ? t.curPath.split('/').pop() : t.cur.name !== 'New request' ? t.cur.name : t.cur.url || 'New request');
+
+// the tab strip above the request bar
+function renderTabs(scroll) {
+  const bar = $('#tabbar');
+  bar.replaceChildren(...state.tabs.map((t) =>
+    h('div', {
+      class: 'rtab' + (t === state.tab ? ' on' : ''), title: t.curPath || t.cur.url || '',
+      onclick: () => { if (t !== state.tab) activate(t); },
+      onauxclick: (e) => { if (e.button === 1) { e.preventDefault(); closeTab(t); } },
+    },
+    h('span', { class: 'm ' + t.cur.method }, t.cur.method),
+    h('span', { class: 'rt-name' }, tabName(t)),
+    t.sending ? h('span', { class: 'rt-spin' }) : isDirty(t) ? h('span', { class: 'rt-dot', title: 'Unsaved changes' }) : null,
+    h('button', { class: 'rt-x', title: 'Close tab', onclick: (e) => { e.stopPropagation(); closeTab(t); } }, icon('close', 12)))),
+  h('button', { class: 'rt-new', title: 'New tab', onclick: () => { state.savePrefix = ''; state.tabs.push(mkTab()); activate(state.tabs[state.tabs.length - 1]); } }, icon('plus', 15)));
+  if (scroll) bar.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  saveTabs();
+}
+// typing refreshes the strip, debounced to stay light
+const refreshTabs = (() => { let tm; return () => { clearTimeout(tm); tm = setTimeout(() => renderTabs(), 150); }; })();
+
+// remember open requests per workspace
+let lastTabs = '';
+function saveTabs() {
+  if (!tabsReady) return;
+  const v = JSON.stringify({ p: state.tabs.map((t) => t.curPath).filter(Boolean), a: state.tab.curPath });
+  if (v === lastTabs) return;
+  lastTabs = v;
+  try { localStorage.setItem('lp.tabs.' + state.ws, v); } catch { /* storage blocked */ }
+}
+function restoreTabs() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem('lp.tabs.' + state.ws) || 'null'); } catch { /* ignore */ }
+  const by = new Map(state.items.map((i) => [i.path, i]));
+  const tabs = ((s && s.p) || []).filter((p) => by.has(p)).map((p) => mkTab(by.get(p).data, p));
+  tabsReady = true;
+  if (tabs.length) {
+    state.tabs = tabs;
+    state.tab = tabs.find((t) => t.curPath === s.a) || tabs[0];
+    activate(state.tab);
+  } else renderTabs();
 }
 
 // save current request to the workspace folder
@@ -713,7 +887,9 @@ async function save() {
   state.cur.name = p.split('/').pop();
   const r = await put('/api/request', { path: p, data: state.cur });
   state.curPath = r.path;
+  state.tab.saved = snap(state.cur);
   await loadTree();
+  renderTabs();
   toast('Saved ' + r.path);
 }
 
@@ -722,7 +898,7 @@ async function delReq(it) {
   if (!(await ask(`Delete "${it.path}"? This cannot be undone.`, { title: 'Delete request', ok: 'Delete', danger: true }))) return;
   await working([it.path], async () => {
     await api('/api/request?path=' + encodeURIComponent(it.path), { method: 'DELETE' });
-    if (state.curPath === it.path) state.curPath = null;
+    dropTabs((t) => t.curPath === it.path);
     await loadTree();
   });
 }
@@ -752,7 +928,8 @@ async function renameFolder(p) {
   if (!(await working([p], () => folderCall({ action: 'rename', path: p, to })))) return;
   // keep open state and current request path in sync
   state.openDirs = new Set([...state.openDirs].map((d) => (d === p || d.startsWith(p + '/') ? to + d.slice(p.length) : d)));
-  if (state.curPath && state.curPath.startsWith(p + '/')) state.curPath = to + state.curPath.slice(p.length);
+  state.tabs.forEach((t) => { if (t.curPath && t.curPath.startsWith(p + '/')) t.curPath = to + t.curPath.slice(p.length); });
+  renderTabs();
   renderSide();
   renderReq();
 }
@@ -761,7 +938,7 @@ async function delFolder(p) {
   const msg = cnt ? `Delete folder "${p}" and its ${cnt} request${cnt > 1 ? 's' : ''}? This cannot be undone.` : `Delete empty folder "${p}"?`;
   if (!(await ask(msg, { title: 'Delete folder', ok: 'Delete', danger: true }))) return;
   const ok = await working([p], () => folderCall({ action: 'delete', path: p }));
-  if (ok && state.curPath && state.curPath.startsWith(p + '/')) state.curPath = null;
+  if (ok) dropTabs((t) => t.curPath && t.curPath.startsWith(p + '/'));
   renderSide();
 }
 async function renameReq(it) {
@@ -773,7 +950,13 @@ async function renameReq(it) {
   const r = await put('/api/request', { path: np, data });
   if (r.error) return tell(r.error, 'Could not rename');
   await api('/api/request?path=' + encodeURIComponent(it.path), { method: 'DELETE' });
-  if (state.curPath === it.path) { state.curPath = r.path; state.cur.name = n.trim(); }
+  state.tabs.forEach((t) => {
+    if (t.curPath !== it.path) return;
+    const clean = !isDirty(t);
+    t.curPath = r.path;
+    t.cur.name = n.trim();
+    if (clean) t.saved = snap(t.cur);
+  });
   await loadTree();
 }
 
@@ -1333,7 +1516,7 @@ function pmItem(r) {
   if (b.type === 'json') item.request.body = { mode: 'raw', raw: toBraces(b.content), options: { raw: { language: 'json' } } };
   else if (b.type === 'text') item.request.body = { mode: 'raw', raw: toBraces(b.content) };
   else if (b.type === 'form') item.request.body = { mode: 'urlencoded', urlencoded: rows(b.form).map((x) => ({ key: x.key, value: toBraces(x.value), ...(x.on ? {} : { disabled: true }) })) };
-  else if (b.type === 'multipart') item.request.body = { mode: 'formdata', formdata: rows(b.form).map((x) => ({ key: x.key, value: toBraces(x.value), type: 'text', ...(x.on ? {} : { disabled: true }) })) };
+  else if (b.type === 'multipart') item.request.body = { mode: 'formdata', formdata: rows(b.form).map((x) => ({ key: x.key, type: x.kind === 'file' ? 'file' : 'text', ...(x.kind === 'file' ? { src: x.fileName || '' } : { value: toBraces(x.value) }), ...(x.on ? {} : { disabled: true }) })) };
   // auth, inherit means nothing is written
   const au = d.auth || {};
   const kv = (o) => Object.entries(o).map(([key, value]) => ({ key, value: toBraces(value), type: 'string' }));
@@ -1554,7 +1737,11 @@ const myRole = () => state.wsList.find((w) => w.id === state.ws)?.role || 'owner
 // viewers can read but not send or save
 function applyRole() {
   const ro = myRole() === 'viewer';
-  $('#send').disabled = ro;
+  const sending = state.tab.sending;
+  $('#send').disabled = ro || sending;
+  // only touch the label text so the icon stays
+  const lbl = $('#send').lastChild;
+  if (lbl && lbl.nodeType === 3) lbl.textContent = sending ? 'Sending…' : 'Send';
   $('#save').disabled = ro;
   $('#send').title = $('#save').title = ro ? 'Viewers cannot change or send' : '';
 }
@@ -1579,7 +1766,10 @@ async function refreshWs() {
 async function switchWs(id) {
   state.ws = id;
   try { localStorage.setItem('lp.ws', id); } catch { /* storage blocked */ }
-  Object.assign(state, { cur: newReq(), curPath: null, histId: null, res: null, q: '', items: [], folders: {} });
+  tabsReady = false;
+  state.tabs = [mkTab()];
+  state.tab = state.tabs[0];
+  Object.assign(state, { q: '', items: [], folders: {} });
   state.openDirs.clear();
   $('#q').value = '';
   paintWs();
@@ -1593,6 +1783,7 @@ async function switchWs(id) {
     state.env = await api('/api/env');
     renderEnv();
     await loadTree();
+    restoreTabs();
   } finally {
     bz.done();
   }
@@ -1722,7 +1913,7 @@ function init() {
   // custom dropdowns replace the placeholders in the markup
   $('#method-slot').replaceWith(dropdown({
     id: 'method', options: METHODS.map((m) => ({ value: m, label: m, cls: 'mt-' + m })), value: 'GET',
-    onchange: (v) => (state.cur.method = v),
+    onchange: (v) => { state.cur.method = v; renderTabs(); },
   }));
   $('#env-slot').replaceWith(dropdown({
     id: 'env', cls: 'env-dd', options: [{ value: '', label: 'No environment' }], value: '',
@@ -1738,6 +1929,8 @@ function init() {
     if (/^curl\s/i.test(t)) { e.preventDefault(); applyCurl(t); }
   });
   $('#send').onclick = send;
+  // typing anywhere updates dirty marks on the tabs
+  document.addEventListener('input', refreshTabs);
   $('#save').onclick = save;
   $('#curl').onclick = copyCurl;
   $('#new').onclick = () => open(null, newReq());
@@ -1812,5 +2005,6 @@ function init() {
   renderEnv();
   renderReq();
   renderRes();
-  loadTree();
+  await loadTree();
+  restoreTabs();
 })();

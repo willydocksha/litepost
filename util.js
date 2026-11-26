@@ -35,7 +35,7 @@ function histEntry(r, res, by) {
     at: Date.now(),
     by,
     // what was actually sent (variables resolved)
-    req: { method: r.method, url: r.url, headers: r.headers || {}, body: r.body, multipart: r.multipart },
+    req: { method: r.method, url: r.url, headers: r.headers || {}, body: r.body, multipart: r.multipart?.map(({ file, ...f }) => (file ? { ...f, value: '@' + file.name } : f)) },
     // editor state with <<variables>> so the request can be reopened
     draft: r.draft,
     // response, body capped so storage stays small
