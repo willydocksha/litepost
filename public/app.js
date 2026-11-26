@@ -2104,8 +2104,26 @@ function init() {
   });
 }
 
+// splash screen that covers the page while the app loads
+let bootBusy;
+const hideBoot = () => {
+  const el = document.getElementById('boot');
+  if (!el) return;
+  el.classList.add('out');
+  setTimeout(() => el.remove(), 250);
+};
+
 // boot
 (async () => {
+  try {
+    await boot();
+  } finally {
+    hideBoot();
+    bootBusy?.done();
+  }
+})();
+
+async function boot() {
   init();
   const info = await fetch('/api/session').then((r) => r.json());
   if (info.error) return tell(info.error, 'Cannot start');
@@ -2119,8 +2137,11 @@ function init() {
     history.replaceState(null, '', location.pathname);
   }
   if (info.teams && !info.user) {
+    hideBoot();
     await authScreen();
     renderAccount();
+    // keep a loading screen up while the workspace loads after signing in
+    bootBusy = busy('Loading your workspace…');
   }
   try { state.ws = localStorage.getItem('lp.ws') || ''; } catch { /* storage blocked */ }
   await refreshWs();
@@ -2131,4 +2152,4 @@ function init() {
   renderRes();
   await loadTree();
   restoreTabs();
-})();
+}

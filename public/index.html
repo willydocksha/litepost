@@ -18,9 +18,20 @@
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <meta name="theme-color" content="#010409">
+  <!-- first paint: splash shown until the app has loaded -->
+  <style>
+    #boot { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; background: #f6f8fa; transition: opacity .2s; }
+    #boot.out { opacity: 0; pointer-events: none; }
+    #boot div { display: grid; justify-items: center; gap: 18px; }
+    #boot img { width: 64px; height: 64px; }
+    #boot i { width: 22px; height: 22px; border-radius: 50%; border: 3px solid rgba(128, 138, 150, .3); border-top-color: #4493f8; animation: bootspin .7s linear infinite; }
+    @keyframes bootspin { to { transform: rotate(360deg); } }
+    @media (prefers-color-scheme: dark) { #boot { background: #010409; } }
+  </style>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div id="boot"><div><img src="icon.png" alt=""><i></i></div></div>
   <!-- sidebar: collections and history -->
   <aside id="side">
     <div class="brand"><img src="icon.png" alt="" width="22" height="22">litepost<span class="grow"></span><button id="side-close" class="ib" title="Hide sidebar (Cmd/Ctrl+B)"><i data-i="sidebar"></i></button></div>
