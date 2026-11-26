@@ -22,6 +22,8 @@ async function api(url, opt = {}) {
   }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
+    // vercel rejects big bodies before the app runs
+    if (r.status === 413) data.error = 'File is too large (limit is about 4 MB on this host)';
     if (r.status !== 404) toast(data.error || 'Request failed');
     throw new Error(data.error || 'request failed');
   }
@@ -659,13 +661,18 @@ const envDraft = { cols: [], rows: [], active: -1 };
 const colName = (i) => envDraft.cols[i] || 'unnamed';
 
 // build the draft from saved envs and open the dialog
-function openEnvEditor() {
+function loadEnvDraft() {
   const names = Object.keys(state.env.envs);
   const keys = [];
   names.forEach((n) => Object.keys(state.env.envs[n]).forEach((k) => keys.includes(k) || keys.push(k)));
   envDraft.cols = names;
   envDraft.active = names.indexOf(state.env.active);
   envDraft.rows = keys.map((k) => ({ key: k, vals: names.map((n) => state.env.envs[n][k] ?? '') }));
+}
+
+// open the env dialog with a fresh draft
+function openEnvEditor() {
+  loadEnvDraft();
   $('#env-show').checked = false;
   drawEnv();
   $('#env-dialog').showModal();
@@ -771,16 +778,25 @@ async function saveEnv() {
 
 // ---------- import ----------
 
-// import hoppscotch export files chosen by the user
+// import hoppscotch, postman or insomnia export files chosen by the user
 async function importFiles(files) {
   const msgs = [];
   for (const f of files) {
     try {
-      const r = await api('/api/import', { method: 'POST', body: await f.text() });
+      const text = await f.text();
+      // only json exports are supported, tell the user what to export instead
+      try {
+        JSON.parse(text);
+      } catch {
+        msgs.push(`${f.name}: not a JSON file. Insomnia: export as "Insomnia v4 (JSON)", Postman: export as JSON`);
+        continue;
+      }
+      const r = await api('/api/import', { method: 'POST', body: text });
       if (r.error) msgs.push(`${f.name}: ${r.error}`);
       else if (r.kind === 'environments') msgs.push(`${f.name}: ${r.envs} environments, ${r.vars} variables`);
       else {
         let m = `${f.name}: ${r.requests} requests in ${r.folders} folders`;
+        if (r.envs) m += `\n  + ${r.envs} environments, ${r.vars} variables`;
         if (r.unsupportedAuth) m += `\n  ⚠ ${r.unsupportedAuth} requests use an auth type not supported yet (set to none)`;
         if (r.fileFields) m += `\n  ⚠ ${r.fileFields} multipart file fields were skipped`;
         msgs.push(m);
@@ -792,6 +808,11 @@ async function importFiles(files) {
   state.env = await api('/api/env');
   renderEnv();
   await loadTree();
+  // refresh the open env table so imported values show up
+  if ($('#env-dialog').open) {
+    loadEnvDraft();
+    drawEnv();
+  }
   await tell(msgs.join('\n'), 'Import done');
 }
 
@@ -1044,6 +1065,8 @@ function init() {
 
   // env editor dialog
   $('#env-edit').onclick = openEnvEditor;
+  // import button inside the env dialog reuses the same file input
+  $('#env-import').onclick = () => $('#file').click();
   $('#env-cancel').onclick = () => $('#env-dialog').close();
   $('#env-save').onclick = saveEnv;
   $('#env-show').onchange = drawEnv;

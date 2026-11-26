@@ -6,7 +6,7 @@ A lightweight, local API client: a free alternative to Postman and Hoppscotch fo
 - Multiple workspaces (one per project) and teams: invite people by email with owner / editor / viewer roles
 - Two storage modes: plain JSON files (single user, zero dependencies) or Postgres (accounts, teams, deployable)
 - MCP server so an AI assistant can bulk insert requests, change headers in a folder, and more
-- Imports Hoppscotch exports (collections and environments)
+- Imports collections and environments from Hoppscotch, Postman and Insomnia
 - GitHub-style dark and light theme (follows your system)
 
 ## Quick start
@@ -26,6 +26,7 @@ Options (environment variables):
 | `WORKSPACE`      | `./workspace` | File mode: folder that holds all workspaces                          |
 | `DATABASE_URL`   | empty         | Postgres connection string. Set it to switch to database mode        |
 | `SESSION_SECRET` | derived       | Optional key for signing login cookies                               |
+| `OWNER_EMAIL`    | empty         | Database mode: the only email that may create the first account. **Required on Vercel** |
 | `ALLOW_SIGNUP`   | `false`       | Database mode: allow anyone to create an account                     |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | empty | Enable "Continue with GitHub"                      |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | empty | Enable "Continue with Google"                      |
@@ -52,7 +53,7 @@ workspace/<workspace name>/
 
 ## Accounts and teams (database mode)
 
-- The first account created becomes the owner of a starter workspace
+- The first account created becomes the owner of a starter workspace. On a public host (Vercel) it must match `OWNER_EMAIL`, otherwise nobody can sign up, so a stranger can never claim an empty instance
 - After that, signup is **invite only**: an owner adds an email under *Workspace menu > Members*, and that person signs up with the same email. Set `ALLOW_SIGNUP=true` to open signup to everyone
 - Sign in with **email and password**, **GitHub** or **Google**. Social login buttons appear when the provider's client id and secret are set (see below)
 - Roles per workspace: **owner** (manage members, rename and delete the workspace), **editor** (change requests and environments, send requests), **viewer** (read only)
@@ -141,23 +142,31 @@ Every tool that changes data defaults to `dry_run: true` and only previews. The 
 | `Cmd/Ctrl + Enter`     | Send request   |
 | `Cmd/Ctrl + S`         | Save request   |
 
-## Import from Hoppscotch
+## Import from Hoppscotch, Postman and Insomnia
 
-Click the import icon in the sidebar and pick the exported `collections.json` and/or `environments.json` (both at once is fine).
+Click the import icon in the sidebar (collections and environments) or the **Import** button in the environment dialog. Pick one or more files; the format is detected automatically.
 
-- Nested folders, requests, params, headers and bodies (JSON, text, urlencoded, multipart) are kept
-- `<<VAR>>` variables work, environments are merged into the current workspace
+| Tool       | Export to pick                                   | What is imported                                         |
+| ---------- | ------------------------------------------------ | -------------------------------------------------------- |
+| Hoppscotch | `collections.json`, `environments.json`          | folders, requests, folder auth and headers, environments |
+| Postman    | Collection v2.0 / v2.1 (JSON), Environment, Globals | folders, requests, auth, collection variables (as an environment), environments |
+| Insomnia   | Export as **Insomnia v4 (JSON)**                 | folders, requests, auth, base and sub environments       |
+
+- Params, headers and bodies (JSON, text, urlencoded, multipart, GraphQL as JSON) are kept
+- Variables work as `{{VAR}}`; Insomnia `{{ _.var }}` is converted. Nested Insomnia environment values become dotted names (`a.b`)
 - Folder level auth and headers are kept and inherited
-- Auth types supported: none, inherit, bearer, basic, API key. OAuth2, digest and AWS are not supported yet and are set to none (the import summary tells you how many)
-- Multipart file fields are skipped (files cannot be exported), scripts are not imported
-- Importing again is safe: the same files are overwritten, nothing is duplicated
+- Auth types supported: none, inherit, bearer, basic, API key. OAuth2, digest, AWS and others are not supported yet and are set to none (the import summary tells you how many)
+- Multipart file fields are skipped, scripts and tests are not imported
+- Insomnia v5 (YAML) is not supported: export as v4 JSON instead
+- Environments are merged into the current workspace. Importing again is safe: the same files are overwritten, nothing is duplicated
+- On Vercel the upload limit is about 4 MB per file
 
 ## Sharing with a team
 
 - **Database mode** (recommended): invite people to a workspace, everyone works on the same data
 - **File mode**: commit `workspace/<name>/collections` to git (or point `WORKSPACE` to a shared repo). `environments.json` and `.history.json` are in `.gitignore` because they hold tokens
 
-**Careful with secrets:** Hoppscotch exports often contain real tokens and passwords inside requests and folder settings, not only in environments. Move them into environment variables (`<<TOKEN>>`) before sharing collections.
+**Careful with secrets:** Exports from these tools often contain real tokens and passwords inside requests and folder settings, not only in environments. Move them into environment variables (`<<TOKEN>>`) before sharing collections.
 
 ## Security notes
 
@@ -169,6 +178,17 @@ Click the import icon in the sidebar and pick the exported `collections.json` an
 ## Deploying
 
 Serverless hosts such as Vercel have a read-only filesystem, so deploy in **database mode**: set `DATABASE_URL` (transaction pooler) and optionally `SESSION_SECRET`. Without `DATABASE_URL` the API refuses to run on Vercel. Request timeouts are limited by your plan (about 10 seconds by default on Hobby).
+
+### Deploy your own
+
+litepost is meant to be a private instance: one person or team, their own database. If you want to use it, deploy your own copy instead of using someone else's:
+
+1. Fork or clone this repo
+2. Create a free Supabase project and copy the *transaction pooler* connection string (port 6543)
+3. Import the repo into Vercel and set these environment variables: `DATABASE_URL`, `OWNER_EMAIL` (your email), optionally `SESSION_SECRET`, `GITHUB_*` / `GOOGLE_*`, `APP_URL`
+4. Open your URL and sign up with `OWNER_EMAIL`, then invite teammates from *Workspace menu > Members*
+
+How an instance stays private: every API route needs a login, signup is limited to `OWNER_EMAIL` and invited emails (unless you set `ALLOW_SIGNUP=true`), so strangers cannot create accounts or send requests through your server. Check your own Vercel and Supabase plan limits, free plans have usage caps.
 
 ## HTTP API
 
@@ -184,7 +204,7 @@ Used by the frontend. Send the workspace id in the `X-Workspace` header.
 | PUT    | `/api/request`      | Save a request `{ path, data }`            |
 | DELETE | `/api/request?path` | Delete a request                           |
 | GET    | `/api/folders`      | Folder auth and headers                    |
-| POST   | `/api/import`       | Import a Hoppscotch export                 |
+| POST   | `/api/import`       | Import a Hoppscotch, Postman or Insomnia export |
 | GET/PUT| `/api/env`          | Read or save environments                  |
 | POST   | `/api/send`         | Send a request and record it in history    |
 | GET    | `/api/history`      | History list                               |
@@ -198,7 +218,7 @@ server.js        http server, api routes, accounts, request sender
 store.js         picks the storage backend, loads .env
 store-file.js    file storage (workspaces as folders)
 store-pg.js      postgres storage (accounts, members, data)
-importers.js     Hoppscotch import (collections and environments)
+importers.js     Hoppscotch, Postman and Insomnia import
 mcp.js           MCP server for AI assistants
 util.js          shared helpers
 public/

@@ -190,11 +190,18 @@ async function oauthProfile(p, code, redirectUri) {
   return { email: u.email.toLowerCase(), name: u.name || '' };
 }
 
-// signup rule: first account, an invited email, or ALLOW_SIGNUP=true
-async function signupOpen(email) {
-  return (await store.userCount()) === 0 || (await store.hasInvite(email)) || process.env.ALLOW_SIGNUP === 'true';
+// why signup is refused for this email, null when it is allowed
+async function signupError(email) {
+  const owner = (process.env.OWNER_EMAIL || '').trim().toLowerCase();
+  if ((await store.userCount()) === 0) {
+    // a public host must name its owner, otherwise the first visitor would take over the instance
+    if (owner) return email === owner ? null : 'this instance is private';
+    return process.env.VERCEL ? 'this instance is not set up yet: set OWNER_EMAIL in the environment first' : null;
+  }
+  // later accounts: invited emails, the owner email, or open signup when explicitly enabled
+  const ok = email === owner || (await store.hasInvite(email)) || process.env.ALLOW_SIGNUP === 'true';
+  return ok ? null : 'signup is invite only, ask a workspace owner to add your email';
 }
-const INVITE_ONLY = 'signup is invite only, ask a workspace owner to add your email';
 
 // oauth start and callback routes, always answer with a redirect
 async function oauthRoute(req, res, url, p, isCallback) {
@@ -219,7 +226,8 @@ async function oauthRoute(req, res, url, p, isCallback) {
     // existing accounts sign in (the provider verified the email), new ones follow the signup rule
     let user = await store.userByEmail(prof.email);
     if (!user) {
-      if (!(await signupOpen(prof.email))) throw httpError(403, INVITE_ONLY);
+      const why = await signupError(prof.email);
+      if (why) throw httpError(403, why);
       // "!" marks an account without a password
       user = await store.createUser({ email: prof.email, name: (prof.name || prof.email.split('@')[0]).slice(0, 60), passHash: '!' });
       if (!(await store.listWorkspaces(user)).length) await store.createWorkspace(user, 'My workspace');
@@ -256,7 +264,8 @@ async function api(req, res, url) {
     const email = String(b.email || '').trim().toLowerCase();
     if (!EMAIL.test(email)) throw httpError(400, 'enter a valid email');
     if (String(b.password || '').length < 8) throw httpError(400, 'password needs at least 8 characters');
-    if (!(await signupOpen(email))) throw httpError(403, INVITE_ONLY);
+    const why = await signupError(email);
+    if (why) throw httpError(403, why);
     if (await store.userByEmail(email)) throw httpError(409, 'this email is already registered');
     const user = await store.createUser({ email, name: String(b.name || '').trim().slice(0, 60) || email.split('@')[0], passHash: await hashPassword(b.password) });
     // new accounts without any invite get a starter workspace
