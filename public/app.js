@@ -881,7 +881,7 @@ function renderRes() {
     meta.append(h('span', { class: 'pill s0 sending' }, 'Sending'), h('span', { class: 'stat' }, 'Time ', h('b', { id: 'el-time' }, elapsed(tab))));
     return body.append(h('div', { class: 'res-loading' }, h('div', { class: 'spin big' }),
       h('div', { class: 'rl-t' }, 'Sending request…'),
-      h('div', { class: 'rl-s' }, tab.cur.method + ' ' + (tab.cur.url || '')),
+      h('div', { class: 'rl-s' }, tab.cur.method + ' ' + sub(tab.cur.url || '')),
       h('button', { class: 'ghost', onclick: () => tab.abort?.abort() }, 'Cancel')));
   }
   if (!res) return body.append(emptyState('send', 'No response yet', 'Enter a URL and press Send, or use Cmd/Ctrl + Enter'));
