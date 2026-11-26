@@ -1896,7 +1896,6 @@ function exportMenu(folder = '') {
       const cut = folder.includes('/') ? folder.lastIndexOf('/') + 1 : 0;
       items = items.filter((r) => inside(r.path)).map((r) => ({ ...r, path: r.path.slice(cut) }));
       folders = Object.fromEntries(Object.entries(folders).filter(([p]) => inside(p)).map(([p, m]) => [p.slice(cut), m]));
-      env = { envs: {} };
     }
     if (what === 'postman') {
       if (!items.length) return toast('No saved requests to export');
@@ -1917,18 +1916,10 @@ function exportMenu(folder = '') {
     toast('Exported. The file may contain tokens, keep it private');
   };
   // one modal for every export entry point, pick a format then confirm
-  const groups = folder ? [
+  const groups = [
     ['litepost format, import it back here or share it with another litepost user', [
-      ['col', 'This folder', 'Requests and subfolders'],
-    ]],
-    ['For other tools', [
-      ['postman', 'Postman', 'Collection v2.1'],
-      ['insomnia', 'Insomnia', 'Export v4'],
-    ]],
-  ] : [
-    ['litepost format, import it back here or share it with another litepost user', [
-      ['all', 'Everything', 'Requests, folders and environments'],
-      ['col', 'Collections only', 'Requests and folders, no environments'],
+      ['all', 'Everything', folder ? 'This folder and all environments' : 'Requests, folders and environments'],
+      ['col', 'Collections only', folder ? 'This folder, no environments' : 'Requests and folders, no environments'],
       ['env', 'Environments only', 'Variables of every environment'],
     ]],
     ['For other tools', [
@@ -1937,7 +1928,7 @@ function exportMenu(folder = '') {
     ]],
   ];
   // radio buttons, one format at a time
-  let pick = folder ? 'col' : 'all';
+  let pick = 'all';
   const body = h('div', { class: 'xp' }, groups.map(([title, opts]) => h('div', {},
     h('div', { class: 'menu-h' }, title),
     h('div', { class: 'xrow' }, opts.map(([key, name, desc]) => h('label', { class: 'xopt' },
