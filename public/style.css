@@ -52,7 +52,7 @@ button.ghost:hover { color: var(--text); background: var(--hover); }
 /* sidebar */
 #side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 16px 16px 12px; font-size: 16px; font-weight: 800; letter-spacing: -.2px; }
-.brand img { border-radius: 7px; width: 26px; height: 26px; }
+.brand img { width: 28px; height: 28px; }
 .side-tabs { display: flex; gap: 2px; margin: 0 12px 10px; padding: 3px; background: var(--inset); border: 1px solid var(--line); border-radius: 10px; }
 .side-tabs button { flex: 1; border: 0; background: none; box-shadow: none; color: var(--muted); font-weight: 600; padding: 5px 8px; border-radius: 7px; }
 .side-tabs button:hover { color: var(--text); }
@@ -267,7 +267,7 @@ dialog.auth::backdrop { background: #0b1020; }
 .auth-side::before { content: ''; position: absolute; inset: 0; background-image: radial-gradient(rgba(255, 255, 255, .12) 1px, transparent 1px); background-size: 22px 22px; mask-image: linear-gradient(#000, transparent 70%); pointer-events: none; }
 .auth-side > * { position: relative; }
 .auth-brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 700; }
-.auth-brand img { width: 36px; height: 36px; border-radius: 10px; }
+.auth-brand img { width: 38px; height: 38px; }
 .auth-brand b { color: #5ad1ff; font-weight: 700; }
 .auth-hero h1 { font-size: 38px; line-height: 1.12; margin: 0 0 14px; font-weight: 800; letter-spacing: -.5px; }
 .auth-hero h1 span { color: #7dd3fc; }
@@ -312,7 +312,7 @@ dialog.auth::backdrop { background: #0b1020; }
 .auth-switch button:hover { text-decoration: underline; }
 .auth-foot { color: var(--muted); font-size: 12px; margin-top: 34px; text-align: center; }
 .auth-mbrand { display: none; align-items: center; gap: 10px; font-size: 17px; font-weight: 700; margin-bottom: 22px; }
-.auth-mbrand img { width: 36px; height: 36px; border-radius: 10px; }
+.auth-mbrand img { width: 38px; height: 38px; }
 .auth-mbrand b { color: var(--accent); }
 .auth-own { margin-top: 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--inset); padding: 10px 14px; font-size: 12.5px; color: var(--muted); }
 .auth-own summary { cursor: pointer; font-weight: 600; color: var(--text); }
