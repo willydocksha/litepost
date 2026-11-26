@@ -70,6 +70,20 @@ module.exports = function fileStore(root) {
     return out;
   }
 
+  // remove empty folders left behind, walking up to the collections root
+  const prune = (ws, dir) => {
+    const root = colDir(ws);
+    while (dir.startsWith(root + path.sep)) {
+      try {
+        if (fs.readdirSync(dir).length) return;
+        fs.rmdirSync(dir);
+      } catch {
+        return;
+      }
+      dir = path.dirname(dir);
+    }
+  };
+
   const reqFile = (ws, rel) => path.join(colDir(ws), ...reqParts(rel)) + '.json';
 
   return {
@@ -120,6 +134,7 @@ module.exports = function fileStore(root) {
     async delRequest(ws, rel) {
       need(ws);
       fs.rmSync(reqFile(ws, rel), { force: true });
+      prune(ws, path.dirname(reqFile(ws, rel)));
     },
     // meta null removes the folder settings
     async putFolders(ws, list) {
@@ -129,7 +144,10 @@ module.exports = function fileStore(root) {
         if (f.meta) {
           fs.mkdirSync(dir, { recursive: true });
           fs.writeFileSync(path.join(dir, '_folder.json'), JSON.stringify(f.meta, null, 2));
-        } else fs.rmSync(path.join(dir, '_folder.json'), { force: true });
+        } else {
+          fs.rmSync(path.join(dir, '_folder.json'), { force: true });
+          prune(ws, dir);
+        }
       }
     },
 

@@ -33,6 +33,7 @@
     <div class="toolbar">
       <button id="new" class="tb"><i data-i="plus"></i>New</button>
       <span class="grow"></span>
+      <button id="newfolder" class="ib" title="New folder"><i data-i="folderPlus"></i></button>
       <button id="collapse" class="ib" title="Collapse all folders"><i data-i="collapse"></i></button>
       <button id="export" class="ib" title="Export collections and environments"><i data-i="export"></i></button>
       <button id="import" class="ib" title="Import collections and environments (Postman, Insomnia, Hoppscotch, litepost)"><i data-i="import"></i></button>
@@ -80,7 +81,7 @@
     <div class="dlg-head">
       <strong>Environments</strong>
       <span class="grow"></span>
-      <label><input type="checkbox" id="env-show"> Show secrets</label>
+      <label class="switch"><input type="checkbox" id="env-show"><span class="sw"></span><span class="sw-t">Show secrets</span></label>
     </div>
     <p class="note">Use <code>&lt;&lt;NAME&gt;&gt;</code> or <code>{{NAME}}</code> in url, headers and body. Pick the active environment from the dropdown.</p>
     <div class="env-tools">

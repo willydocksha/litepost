@@ -50,6 +50,7 @@ const state = {
 // svg icon paths (static strings, never user input)
 const ICONS = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  folderPlus: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/>',
   folderOpen: '<path d="M3 8V6a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1"/><path d="M3.5 19.5 6 10h15.5L19 18.5a1.5 1.5 0 0 1-1.4 1H4.6a1 1 0 0 1-1.1-1z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   collapse: '<path d="m7 11 5-5 5 5M7 18l5-5 5 5"/>',
@@ -588,7 +589,8 @@ function copyCurl() {
 // ---------- open, save, delete ----------
 
 // load a request into the editor, filling any missing fields from defaults
-function open(path, data, histId = null) {
+function open(path, data, histId = null, prefix = '') {
+  state.savePrefix = prefix;
   const base = newReq();
   const cur = { ...base, ...structuredClone(data) };
   cur.body = { ...base.body, ...cur.body };
@@ -610,7 +612,7 @@ function open(path, data, histId = null) {
 async function save() {
   let p = state.curPath;
   if (!p) {
-    p = await askText('Save request', { value: state.cur.name === 'New request' ? 'general/' : 'general/' + state.cur.name, placeholder: 'folder/name', ok: 'Save' });
+    p = await askText('Save request', { value: (state.savePrefix || 'general/') + (state.cur.name === 'New request' ? '' : state.cur.name), placeholder: 'folder/name', ok: 'Save' });
     if (!p || !p.trim()) return;
   }
   state.cur.name = p.split('/').pop();
@@ -626,6 +628,55 @@ async function delReq(it) {
   await api('/api/request?path=' + encodeURIComponent(it.path), { method: 'DELETE' });
   if (state.curPath === it.path) state.curPath = null;
   loadTree();
+}
+
+// folder and request management
+async function folderCall(body) {
+  const r = await api('/api/folder', { method: 'POST', body: JSON.stringify(body) });
+  if (r.error) { await tell(r.error, 'Could not do that'); return false; }
+  await loadTree();
+  return true;
+}
+async function newFolder(parent = '') {
+  const n = await askText(parent ? `New folder in ${parent}` : 'New folder', { placeholder: 'folder name', ok: 'Create' });
+  if (!n || !n.trim()) return;
+  const p = (parent ? parent + '/' : '') + n.trim();
+  if (await folderCall({ action: 'create', path: p })) {
+    if (parent) state.openDirs.add(parent);
+    state.openDirs.add(p.split('/').map((x) => x.trim()).filter(Boolean).join('/'));
+    renderSide();
+  }
+}
+async function renameFolder(p) {
+  const n = await askText('Rename folder', { value: p.split('/').pop(), ok: 'Rename' });
+  if (!n || !n.trim() || n.trim() === p.split('/').pop()) return;
+  const parent = p.split('/').slice(0, -1);
+  const to = [...parent, n.trim()].join('/');
+  if (!(await folderCall({ action: 'rename', path: p, to }))) return;
+  // keep open state and current request path in sync
+  state.openDirs = new Set([...state.openDirs].map((d) => (d === p || d.startsWith(p + '/') ? to + d.slice(p.length) : d)));
+  if (state.curPath && state.curPath.startsWith(p + '/')) state.curPath = to + state.curPath.slice(p.length);
+  renderSide();
+  renderReq();
+}
+async function delFolder(p) {
+  const cnt = state.items.filter((i) => i.path.startsWith(p + '/')).length;
+  const msg = cnt ? `Delete folder "${p}" and its ${cnt} request${cnt > 1 ? 's' : ''}? This cannot be undone.` : `Delete empty folder "${p}"?`;
+  if (!(await ask(msg, { title: 'Delete folder', ok: 'Delete', danger: true }))) return;
+  if (await folderCall({ action: 'delete', path: p }) && state.curPath && state.curPath.startsWith(p + '/')) state.curPath = null;
+  renderSide();
+}
+async function renameReq(it) {
+  const old = it.path.split('/').pop();
+  const n = await askText('Rename request', { value: it.data.name || old, ok: 'Rename' });
+  if (!n || !n.trim() || n.trim() === old) return;
+  const np = [...it.path.split('/').slice(0, -1), n.trim()].join('/');
+  const data = { ...it.data, name: n.trim() };
+  const r = await put('/api/request', { path: np, data });
+  if (r.error) return tell(r.error, 'Could not rename');
+  await api('/api/request?path=' + encodeURIComponent(it.path), { method: 'DELETE' });
+  if (state.curPath === it.path) { state.curPath = r.path; state.cur.name = n.trim(); }
+  await loadTree();
 }
 
 // load collections tree and folder settings
@@ -645,12 +696,17 @@ const reqRow = (it, showPath) =>
       showPath ? h('div', { class: 'path' }, it.path.split('/').slice(0, -1).join(' / ')) : null),
     h('button', {
       class: 'kebab', title: 'More actions',
-      onclick: (e) => { e.stopPropagation(); menu(e.currentTarget, [['Delete', () => delReq(it), true]]); },
+      onclick: (e) => { e.stopPropagation(); menu(e.currentTarget, [['Rename…', () => renameReq(it)], ['Delete', () => delReq(it), true]]); },
     }, icon('kebab')));
 
 // group flat paths into a nested tree
 function buildTree(items) {
   const root = { dirs: {}, reqs: [] };
+  // folders without requests still show up
+  for (const f of Object.keys(state.folders)) {
+    let n = root;
+    for (const p of f.split('/')) n = n.dirs[p] ||= { dirs: {}, reqs: [] };
+  }
   for (const it of items) {
     const parts = it.path.split('/');
     parts.pop();
@@ -670,7 +726,16 @@ function renderNode(n, prefix) {
     // folder row with open/closed icon, children render only when open
     return h('div', {},
       h('div', { class: 'frow', onclick: () => { isOpen ? state.openDirs.delete(p) : state.openDirs.add(p); renderSide(); } },
-        icon(isOpen ? 'folderOpen' : 'folder'), h('span', { class: 'name' }, name)),
+        icon(isOpen ? 'folderOpen' : 'folder'), h('span', { class: 'name' }, name),
+        h('button', {
+          class: 'kebab', title: 'Folder actions',
+          onclick: (e) => { e.stopPropagation(); menu(e.currentTarget, [
+            ['New request here', () => open(null, newReq(), null, p + '/')],
+            ['New subfolder…', () => newFolder(p)],
+            ['Rename…', () => renameFolder(p)],
+            ['Delete folder', () => delFolder(p), true],
+          ]); },
+        }, icon('kebab'))),
       isOpen ? h('div', { class: 'indent' }, renderNode(n.dirs[name], p)) : null);
   });
   const reqs = n.reqs.sort((a, b) => cmp(a.path, b.path)).map((it) => reqRow(it, false));
@@ -751,7 +816,7 @@ async function renderSide() {
   const box = $('#side-body');
   if (state.side === 'hist') return renderHistory(box);
   box.replaceChildren();
-  if (!state.items.length) return box.append(emptyState('box', 'No saved requests', 'Press Save on a request, or import from Postman, Insomnia or Hoppscotch'));
+  if (!state.items.length && !Object.keys(state.folders).length) return box.append(emptyState('box', 'No saved requests', 'Press Save on a request, or import from Postman, Insomnia or Hoppscotch'));
   // search mode shows a flat filtered list
   const q = state.q.trim().toLowerCase();
   if (q) {
@@ -1556,6 +1621,7 @@ function init() {
   $('#save').onclick = save;
   $('#curl').onclick = copyCurl;
   $('#new').onclick = () => open(null, newReq());
+  $('#newfolder').onclick = () => newFolder();
   document.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => { state.side = b.dataset.side; renderSide(); }));
   $('#q').oninput = (e) => { state.q = e.target.value; renderSide(); };
 

@@ -30,7 +30,11 @@ main { display: flex; flex-direction: column; min-width: 0; padding: 14px 18px 1
 /* form controls */
 button, select, input, textarea { font: inherit; color: inherit; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; padding: 7px 11px; transition: border-color .12s, background .12s, box-shadow .12s; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: .75; }
-input[type=checkbox] { accent-color: var(--btn); width: 15px; height: 15px; padding: 0; }
+input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 16px; height: 16px; padding: 0; margin: 0; flex: none; border-radius: 5px; border: 1.5px solid var(--line); background: var(--inset); cursor: pointer; display: inline-grid; place-content: center; transition: background .12s, border-color .12s; }
+input[type=checkbox]:hover { border-color: var(--accent); }
+input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+input[type=checkbox]:checked::after { content: ''; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+input[type=checkbox]:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 2px; }
 button { cursor: pointer; background: var(--panel); box-shadow: var(--shadow); }
 button:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
 button:active { transform: translateY(.5px); }
@@ -343,3 +347,14 @@ dialog.auth::backdrop { background: #0b1020; }
 .busy-box { display: flex; align-items: center; gap: 12px; padding: 16px 22px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0,0,0,.4); font-weight: 600; max-width: 80vw; }
 .spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--accent); animation: lp-spin .7s linear infinite; flex: none; }
 @keyframes lp-spin { to { transform: rotate(360deg); } }
+
+/* toggle switch (show secrets) */
+.switch { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; color: var(--muted); font-weight: 600; }
+.switch:hover { color: var(--text); }
+.switch input { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
+.sw { position: relative; width: 34px; height: 20px; border-radius: 999px; background: var(--inset); border: 1px solid var(--line); transition: background .15s, border-color .15s; }
+.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
+.switch input:checked + .sw { background: var(--accent); border-color: var(--accent); }
+.switch input:checked + .sw::after { transform: translateX(14px); background: #fff; }
+.switch input:checked ~ .sw-t { color: var(--text); }
+.switch input:focus-visible + .sw { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 2px; }

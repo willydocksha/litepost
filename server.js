@@ -353,6 +353,11 @@ async function api(req, res, url) {
     await store.delRequest(ws, url.searchParams.get('path'));
     return json(res, 200, { ok: true });
   }
+  if (pathname === '/api/folder' && m === 'POST') {
+    must(role, 'editor');
+    await store.folderOp(ws, await readBody(req));
+    return json(res, 200, { ok: true });
+  }
   if (pathname === '/api/import' && m === 'POST') {
     must(role, 'editor');
     const r = importData(await readBody(req));
