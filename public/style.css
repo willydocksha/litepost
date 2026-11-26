@@ -35,7 +35,8 @@ header { display: flex; align-items: center; gap: 8px; }
 
 /* sidebar */
 #side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
-.brand { padding: 12px 14px; font-weight: 700; letter-spacing: .5px; }
+.brand { display: flex; align-items: center; gap: 8px; padding: 12px 14px; font-weight: 700; letter-spacing: .5px; }
+.brand img { border-radius: 6px; }
 .side-tabs { display: flex; gap: 4px; padding: 0 8px 8px; }
 .side-tabs button { flex: 1; border: 0; background: none; color: var(--muted); }
 .side-tabs button.on { color: var(--text); background: var(--sel); }
@@ -211,3 +212,25 @@ dialog.modal.wide { width: min(560px, 94vw); }
 .oauth-btn:hover { background: var(--hover); }
 .or { text-align: center; color: var(--muted); font-size: 12px; margin: 2px 0 10px; }
 dialog.auth .form-col + .form-col, dialog.auth > .form-col { margin-bottom: 0; }
+
+/* login screen */
+dialog.auth { width: min(400px, 92vw); padding: 28px 28px 22px; border-radius: 14px; }
+dialog.auth::backdrop { background: radial-gradient(ellipse at 50% 20%, #1b2550 0%, #0b1020 60%); }
+.auth-head { text-align: center; margin-bottom: 18px; }
+.auth-logo { width: 64px; height: 64px; border-radius: 16px; box-shadow: 0 6px 24px rgba(68, 147, 248, .35); }
+.auth-title { font-size: 20px; font-weight: 700; margin: 12px 0 2px; }
+.auth-sub { color: var(--muted); margin: 0; }
+.auth-tabs { display: flex; gap: 4px; padding: 3px; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; }
+.auth-tabs button { flex: 1; border: 0; background: none; color: var(--muted); height: 30px; border-radius: 6px; font-weight: 600; }
+.auth-tabs button.on { background: var(--panel); color: var(--text); box-shadow: 0 0 0 1px var(--line); }
+.oauth-btn { gap: 10px; height: 38px; background: var(--inset); }
+.oauth-btn svg { flex: none; }
+.auth-form { display: flex; flex-direction: column; gap: 10px; }
+.auth-form label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.auth-form .modal-input { height: 36px; font-weight: 400; color: var(--text); }
+.pass-wrap { position: relative; }
+.pass-wrap .modal-input { padding-right: 52px; }
+.pass-wrap .show { position: absolute; right: 4px; top: 4px; height: 28px; border: 0; background: none; color: var(--muted); font-size: 12px; }
+.auth-go { width: 100%; height: 38px; margin-top: 4px; }
+.auth-note { color: var(--muted); font-size: 12px; text-align: center; margin: 12px 0 0; }
+.auth-form .form-err { margin: 0; text-align: center; }

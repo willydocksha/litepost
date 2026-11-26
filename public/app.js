@@ -829,17 +829,27 @@ function authScreen() {
     const dlg = h('dialog', { class: 'modal auth' });
     dlg.addEventListener('cancel', (e) => e.preventDefault());
     const draw = () => {
-      const name = h('input', { class: 'modal-input', placeholder: 'Name', autocomplete: 'name' });
-      const email = h('input', { class: 'modal-input', type: 'email', placeholder: 'Email', autocomplete: 'username' });
-      const pass = h('input', { class: 'modal-input', type: 'password', placeholder: signup ? 'Password (at least 8 characters)' : 'Password', autocomplete: signup ? 'new-password' : 'current-password' });
+      // fields with visible labels
+      const name = h('input', { class: 'modal-input', placeholder: 'Your name', autocomplete: 'name' });
+      const email = h('input', { class: 'modal-input', type: 'email', placeholder: 'you@example.com', autocomplete: 'username' });
+      const pass = h('input', { class: 'modal-input', type: 'password', placeholder: signup ? 'At least 8 characters' : 'Your password', autocomplete: signup ? 'new-password' : 'current-password' });
+      const eye = h('button', { type: 'button', class: 'show', onclick: () => { pass.type = pass.type === 'password' ? 'text' : 'password'; eye.textContent = pass.type === 'password' ? 'Show' : 'Hide'; } }, 'Show');
       const err = h('p', { class: 'form-err' }, authError);
       authError = '';
-      const go = h('button', { class: 'primary' }, signup ? 'Create account' : 'Sign in');
-      // social login buttons, only for providers configured on the server
+      const go = h('button', { class: 'primary auth-go' }, signup ? 'Create account' : 'Sign in');
+      // social login buttons with provider icons, only for providers configured on the server
+      const ICONS = {
+        github: '<svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.5 7.5 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>',
+        google: '<svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4.1 7.1-10.1 7.1-17.5z"/><path fill="#FBBC05" d="M10.5 28.7a14.5 14.5 0 0 1 0-9.4l-7.9-6.1a24 24 0 0 0 0 21.6l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.9 2.3-8.4 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>',
+      };
       const social = (info.providers || []).length
-        ? h('div', { class: 'form-col' },
-          ...info.providers.map((p) => h('a', { class: 'oauth-btn', href: '/api/auth/oauth/' + p }, 'Continue with ' + (p === 'github' ? 'GitHub' : 'Google'))),
-          h('div', { class: 'or' }, 'or use email'))
+        ? h('div', { class: 'auth-form' },
+          ...info.providers.map((p) => {
+            const a = h('a', { class: 'oauth-btn', href: '/api/auth/oauth/' + p });
+            a.innerHTML = ICONS[p] + '<span>Continue with ' + (p === 'github' ? 'GitHub' : 'Google') + '</span>';
+            return a;
+          }),
+          h('div', { class: 'or' }, 'or continue with email'))
         : null;
       // submit to the login or signup route
       const submit = async () => {
@@ -862,14 +872,23 @@ function authScreen() {
         }
       };
       go.onclick = submit;
-      dlg.querySelectorAll('input').forEach((i) => i.removeEventListener?.('keydown', null));
-      dlg.replaceChildren(
-        h('div', { class: 'modal-title' }, signup ? (info.firstUser ? 'Create the first account' : 'Create account') : 'Sign in to litepost'),
+      // header, mode tabs, social buttons, email form and a short hint
+      const tab = (label, on) => h('button', { type: 'button', class: on ? 'on' : '', onclick: () => { if (!on) { signup = !signup; draw(); } } }, label);
+      dlg.replaceChildren(...[
+        h('div', { class: 'auth-head' },
+          h('img', { class: 'auth-logo', src: 'icon.png', alt: 'litepost' }),
+          h('div', { class: 'auth-title' }, info.firstUser ? 'Set up litepost' : signup ? 'Create your account' : 'Welcome back'),
+          h('p', { class: 'auth-sub' }, info.firstUser ? 'Create the owner account to get started' : 'A lightweight API client for your team')),
+        info.firstUser ? null : h('div', { class: 'auth-tabs' }, tab('Sign in', !signup), tab('Create account', signup)),
         social,
-        h('div', { class: 'form-col' }, signup ? name : null, email, pass, err,
-          signup ? h('p', { class: 'note' }, info.firstUser ? 'This account becomes the owner. Later accounts can only join by invitation.' : 'Use the email address you were invited with.') : null),
-        h('div', { class: 'row-end' },
-          h('button', { onclick: () => { signup = !signup; draw(); } }, signup ? 'I have an account' : 'Create account'), go));
+        h('div', { class: 'auth-form' },
+          signup ? h('label', {}, 'Name', name) : null,
+          h('label', {}, 'Email', email),
+          h('label', {}, 'Password', h('div', { class: 'pass-wrap' }, pass, eye)),
+          err, go),
+        h('p', { class: 'auth-note' }, info.firstUser
+          ? 'This account becomes the owner. Later accounts can only join by invitation.'
+          : signup ? 'Use the email address you were invited with.' : 'No account yet? Ask a workspace owner to invite your email, then create one.')].filter(Boolean));
       dlg.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); }));
       setTimeout(() => (signup ? name : email).focus(), 0);
     };
