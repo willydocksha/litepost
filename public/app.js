@@ -50,6 +50,7 @@ const state = {
 // svg icon paths (static strings, never user input)
 const ICONS = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  wand: '<path d="m15 4 1 2.5L18.5 7.5 16 8.5 15 11l-1-2.5L11.5 7.5 14 6.5z"/><path d="m4 20 10-10"/><path d="M18 14l.6 1.4L20 16l-1.4.6L18 18l-.6-1.4L16 16l1.4-.6z"/>',
   folderPlus: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/>',
   folderOpen: '<path d="M3 8V6a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1"/><path d="M3.5 19.5 6 10h15.5L19 18.5a1.5 1.5 0 0 1-1.4 1H4.6a1 1 0 0 1-1.1-1z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -337,6 +338,73 @@ const field = (label, obj, key, type = 'text') =>
     h('input', { type, value: obj[key], oninput: (e) => (obj[key] = e.target.value) }));
 
 // labeled dropdown bound to obj.type, re-renders the editor on change
+// ---------- json helpers (tolerate // comments and {{vars}}) ----------
+
+// remove // and /* */ comments, strings are left alone
+function jsonStrip(src) {
+  let out = '';
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < src.length && src[j] !== '"') j += src[j] === '\\' ? 2 : 1;
+      out += src.slice(i, j + 1);
+      i = j;
+    } else if (c === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '/' && src[i + 1] === '*') {
+      const j = src.indexOf('*/', i + 2);
+      i = j < 0 ? src.length : j + 1;
+    } else out += c;
+  }
+  return out;
+}
+
+// pretty print without parsing, so comments and {{vars}} survive
+function jsonFormat(src) {
+  const lines = [];
+  let line = '', depth = 0, lineDepth = 0, nl = false;
+  const add = (s) => { if (!line) lineDepth = depth; line += s; };
+  const flush = () => { if (line.trim()) lines.push('  '.repeat(lineDepth) + line.trim()); line = ''; };
+  const nextCh = (i) => { while (i < src.length && /\s/.test(src[i])) i++; return src[i]; };
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '\n') nl = true;
+    if (/\s/.test(c)) continue;
+    if (c === '"') {
+      let j = i + 1;
+      while (j < src.length && src[j] !== '"') j += src[j] === '\\' ? 2 : 1;
+      add(src.slice(i, j + 1));
+      i = j;
+    } else if (c === '{' && src[i + 1] === '{') {
+      // keep {{var}} in one piece
+      const j = src.indexOf('}}', i);
+      const e = j < 0 ? src.length : j + 2;
+      add(src.slice(i, e));
+      i = e - 1;
+    } else if (c === '/' && (src[i + 1] === '/' || src[i + 1] === '*')) {
+      let e;
+      if (src[i + 1] === '/') { e = src.indexOf('\n', i); if (e < 0) e = src.length; } else { e = src.indexOf('*/', i + 2); e = e < 0 ? src.length : e + 2; }
+      const text = src.slice(i, e).trim();
+      // trailing comment stays on the previous line, others get their own
+      if (!line && !nl && lines.length) lines[lines.length - 1] += ' ' + text;
+      else { if (nl) flush(); add(text); flush(); }
+      i = e - 1;
+    } else if (c === '{' || c === '[') {
+      const close = c === '{' ? '}' : ']';
+      if (nextCh(i + 1) === close) { add(c + close); i = src.indexOf(close, i + 1); } else { add(c); flush(); depth++; }
+    } else if (c === '}' || c === ']') {
+      flush(); depth = Math.max(0, depth - 1); add(c);
+    } else if (c === ',') { add(','); flush(); }
+    else if (c === ':') add(': ');
+    else add(c);
+    if (c !== '\n') nl = false;
+  }
+  flush();
+  return lines.join('\n');
+}
+
 const typeSelect = (obj, options) =>
   h('div', { class: 'field' }, h('label', { style: 'width:70px' }, 'Type'),
     dropdown({ options, value: obj.type, onchange: (v) => { obj.type = v; renderReq(); } }));
@@ -438,7 +506,19 @@ function renderReq() {
   if (state.reqTab === 'body') {
     body.append(typeSelect(r.body, ['none', 'json', 'text', 'form', 'multipart']));
     if (r.body.type === 'json' || r.body.type === 'text') {
-      body.append(h('textarea', { class: 'body', spellcheck: false, value: r.body.content, oninput: (e) => (r.body.content = e.target.value) }));
+      const ta = h('textarea', { class: 'body', spellcheck: false, value: r.body.content, oninput: (e) => (r.body.content = e.target.value) });
+      // format button for json bodies, also on Cmd/Ctrl+Shift+F
+      const fmt = () => {
+        if (!ta.value.trim()) return;
+        ta.value = r.body.content = jsonFormat(ta.value);
+        toast('JSON formatted');
+      };
+      if (r.body.type === 'json') {
+        body.firstChild.append(h('span', { class: 'grow' }),
+          h('button', { class: 'fmt', title: 'Format JSON (Cmd/Ctrl+Shift+F)', onclick: fmt }, icon('wand', 15), 'Format'));
+        ta.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); fmt(); } });
+      }
+      body.append(ta);
     }
     if (r.body.type === 'form' || r.body.type === 'multipart') body.append(kvEditor(r.body.form));
   }
@@ -487,6 +567,8 @@ function build() {
   const rows = (r.body.form || []).filter((x) => x.on && x.key).map((x) => ({ key: sub(x.key), value: sub(x.value) }));
   if (r.body.type === 'json' || r.body.type === 'text') {
     body = sub(r.body.content);
+    // comments are fine in the editor but not valid in a json body
+    if (r.body.type === 'json' && /\/[\/*]/.test(body)) body = jsonStrip(body);
     if (!has('content-type')) setH('Content-Type', r.body.contentType || (r.body.type === 'json' ? 'application/json' : 'text/plain'));
   }
   if (r.body.type === 'form') {
