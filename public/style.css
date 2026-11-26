@@ -424,3 +424,10 @@ body.side-off .topbar #side-toggle { display: inline-flex; }
 
 .var-note { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font: 12px ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .var-note[hidden] { display: none; }
+
+/* response loading */
+.res-loading { display: grid; justify-items: center; gap: 8px; padding: 36px 12px; text-align: center; }
+.spin.big { width: 30px; height: 30px; border-width: 3px; margin-bottom: 6px; }
+.rl-t { font-weight: 700; }
+.rl-s { color: var(--muted); font: 12px ui-monospace, "SF Mono", Menlo, monospace; max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 6px; }
+.pill.sending { color: var(--accent); }

@@ -780,23 +780,35 @@ async function send() {
     return renderRes();
   }
   tab.sending = true;
+  tab.sentAt = Date.now();
+  tab.abort = new AbortController();
+  // live timer, stops when the request ends
+  tab.timer = setInterval(() => { const el = document.getElementById('el-time'); if (el && state.tab === tab) el.textContent = elapsed(tab); }, 100);
   applyRole();
+  renderRes();
+  renderTabs();
   // draft lets the server keep the editor state in history
   const { missing, lostFiles, ...sent } = out;
   let res;
   try {
-    res = await api('/api/send', { method: 'POST', body: JSON.stringify({ ...sent, draft: tab.cur }, stripFile) });
-  } catch {
-    tab.sending = false;
-    return applyRole();
+    res = await api('/api/send', { method: 'POST', signal: tab.abort.signal, body: JSON.stringify({ ...sent, draft: tab.cur }, stripFile) });
+  } catch (e) {
+    res = e.name === 'AbortError' ? { error: 'Request cancelled', time: Date.now() - tab.sentAt } : null;
   }
+  clearInterval(tab.timer);
   tab.sending = false;
+  if (!res) {
+    applyRole();
+    if (state.tab === tab) renderRes();
+    return renderTabs();
+  }
   tab.histId = null;
   // keep file contents out of memory once sent
   tab.res = { ...res, req: { ...sent, multipart: sent.multipart?.map(({ file, ...f }) => (file ? { ...f, value: '@' + file.name } : f)) } };
   applyRole();
   // the response belongs to the tab that sent it, it may not be the active one anymore
   if (state.tab === tab) renderRes();
+  renderTabs();
   if (state.side === 'hist') renderSide();
 }
 
@@ -812,6 +824,8 @@ function reqText(q) {
 }
 
 // render response panel
+const elapsed = (t) => ((Date.now() - t.sentAt) / 1000).toFixed(1) + ' s';
+
 function renderRes() {
   const res = state.res;
   const tabs = res?.req ? ['body', 'headers', 'request'] : ['body', 'headers'];
@@ -822,6 +836,15 @@ function renderRes() {
   const body = $('#res-body');
   meta.replaceChildren();
   body.replaceChildren();
+  // request in flight: spinner, live timer and a cancel button
+  const tab = state.tab;
+  if (tab.sending) {
+    meta.append(h('span', { class: 'pill s0 sending' }, 'Sending'), h('span', { class: 'stat' }, 'Time ', h('b', { id: 'el-time' }, elapsed(tab))));
+    return body.append(h('div', { class: 'res-loading' }, h('div', { class: 'spin big' }),
+      h('div', { class: 'rl-t' }, 'Sending request…'),
+      h('div', { class: 'rl-s' }, tab.cur.method + ' ' + (tab.cur.url || '')),
+      h('button', { class: 'ghost', onclick: () => tab.abort?.abort() }, 'Cancel')));
+  }
   if (!res) return body.append(emptyState('send', 'No response yet', 'Enter a URL and press Send, or use Cmd/Ctrl + Enter'));
   if (res.error) meta.append(h('span', { class: 'pill s0' }, 'Error'), h('span', {}, res.time + ' ms'));
   else {
