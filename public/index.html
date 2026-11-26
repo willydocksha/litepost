@@ -46,15 +46,16 @@
 
   <!-- main area -->
   <main>
-    <header>
-      <span class="grow"></span>
-      <span class="envlabel">Environment</span>
-      <span id="env-slot"></span>
-      <button id="env-edit">Manage envs</button>
-    </header>
-
-    <!-- open requests -->
-    <div id="tabbar"></div>
+    <!-- sidebar toggle, open requests and environment on one line -->
+    <div class="topbar">
+      <button id="side-toggle" class="ib" title="Hide sidebar (Cmd/Ctrl+B)"><i data-i="sidebar"></i></button>
+      <div id="tabbar"></div>
+      <header>
+        <span class="envlabel">Environment</span>
+        <span id="env-slot"></span>
+        <button id="env-edit">Manage envs</button>
+      </header>
+    </div>
 
     <!-- request bar -->
     <div class="bar">

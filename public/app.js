@@ -77,6 +77,7 @@ const isDirty = (t) => t.saved !== snap(t.cur);
 const ICONS = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   wand: '<path d="m15 4 1 2.5L18.5 7.5 16 8.5 15 11l-1-2.5L11.5 7.5 14 6.5z"/><path d="m4 20 10-10"/><path d="M18 14l.6 1.4L20 16l-1.4.6L18 18l-.6-1.4L16 16l1.4-.6z"/>',
+  sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
   folderPlus: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/>',
   folderOpen: '<path d="M3 8V6a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1"/><path d="M3.5 19.5 6 10h15.5L19 18.5a1.5 1.5 0 0 1-1.4 1H4.6a1 1 0 0 1-1.1-1z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -1927,6 +1928,17 @@ function init() {
   $('#url').addEventListener('paste', (e) => {
     const t = (e.clipboardData?.getData('text') || '').trim();
     if (/^curl\s/i.test(t)) { e.preventDefault(); applyCurl(t); }
+  });
+  // hide or show the sidebar, remembered
+  const setSide = (off) => {
+    document.body.classList.toggle('side-off', off);
+    $('#side-toggle').title = (off ? 'Show sidebar' : 'Hide sidebar') + ' (Cmd/Ctrl+B)';
+    try { localStorage.setItem('lp.sideoff', off ? '1' : ''); } catch { /* storage blocked */ }
+  };
+  try { setSide(!!localStorage.getItem('lp.sideoff')); } catch { /* storage blocked */ }
+  $('#side-toggle').onclick = () => setSide(!document.body.classList.contains('side-off'));
+  addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'b') { e.preventDefault(); $('#side-toggle').click(); }
   });
   $('#send').onclick = send;
   // typing anywhere updates dirty marks on the tabs

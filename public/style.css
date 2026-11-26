@@ -373,7 +373,7 @@ dialog.busy::backdrop { background: rgba(5,8,16,.55); backdrop-filter: blur(2px)
 .field .fmt { display: inline-flex; align-items: center; gap: 6px; }
 
 /* request tabs */
-#tabbar { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; flex: none; margin-bottom: -4px; }
+#tabbar { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0; }
 .rtab { display: flex; align-items: center; gap: 8px; flex: none; max-width: 220px; height: 32px; padding: 0 6px 0 10px; border-radius: 8px; border: 1px solid transparent; color: var(--muted); cursor: pointer; }
 .rtab:hover { background: var(--hover); color: var(--text); }
 .rtab.on { background: var(--panel); border-color: var(--line); color: var(--text); box-shadow: var(--shadow); }
@@ -394,3 +394,11 @@ dialog.busy::backdrop { background: rgba(5,8,16,.55); backdrop-filter: blur(2px)
 .filebtn.warn { color: var(--warn); }
 .mp-kind { width: 100%; }
 .field .fmt { margin-left: 12px; }
+
+/* one line: sidebar toggle, tabs, environment */
+.topbar { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
+.topbar header { flex: none; }
+.topbar .ib { flex: none; }
+body.side-off { grid-template-columns: 1fr; }
+body.side-off #side { display: none; }
+@media (max-width: 1100px) { .envlabel { display: none; } }
