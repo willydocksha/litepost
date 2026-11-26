@@ -919,7 +919,17 @@ function authScreen() {
             err, go),
           info.firstUser ? null : h('p', { class: 'auth-switch' }, signup ? 'Already have an account?' : 'No account yet?',
             h('button', { type: 'button', onclick: () => { signup = !signup; draw(); } }, signup ? 'Sign in' : 'Create account')),
-          h('p', { class: 'auth-foot' }, info.firstUser ? 'This account becomes the owner. Later accounts can only join by invitation.' : 'Access is by invitation only.')));
+          h('p', { class: 'auth-foot' }, info.firstUser ? 'This account becomes the owner. Later accounts can only join by invitation.' : 'Access is by invitation only.'),
+          // how to run your own copy instead of using this one
+          h('details', { class: 'auth-own' },
+            h('summary', {}, 'Want your own workspace? Run it on your own server'),
+            h('p', {}, 'This instance is private and its storage is not open to new users. litepost is free and self-hostable, so you can run your own copy with your own database:'),
+            h('ol', {},
+              h('li', {}, 'Get the code: clone the litepost repository.'),
+              h('li', {}, 'Locally: run ', h('code', {}, 'npm start'), ' and open ', h('code', {}, 'localhost:4321'), '. No database or login needed, data stays in files.'),
+              h('li', {}, 'On a server or Vercel: create a free Postgres database (for example Supabase), then set ', h('code', {}, 'DATABASE_URL'), ' and ', h('code', {}, 'OWNER_EMAIL'), '.'),
+              h('li', {}, 'Open your own URL and sign up with that email. You become the owner and can invite your team.')),
+            h('p', {}, 'The README has the full steps under "Deploy your own".'))));
       dlg.replaceChildren(side, main);
       dlg.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); }));
       setTimeout(() => (signup ? name : email).focus(), 0);

@@ -269,6 +269,12 @@ dialog.auth::backdrop { background: #0b1020; }
 .auth-mbrand { display: none; align-items: center; gap: 10px; font-size: 17px; font-weight: 700; margin-bottom: 22px; }
 .auth-mbrand img { width: 36px; height: 36px; border-radius: 10px; }
 .auth-mbrand b { color: var(--accent); }
+.auth-own { margin-top: 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--inset); padding: 10px 14px; font-size: 12.5px; color: var(--muted); }
+.auth-own summary { cursor: pointer; font-weight: 600; color: var(--text); }
+.auth-own p { margin: 8px 0 0; line-height: 1.5; }
+.auth-own ol { margin: 8px 0 0; padding-left: 18px; line-height: 1.55; }
+.auth-own li { margin-bottom: 4px; }
+.auth-own code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 12px; color: var(--text); }
 @media (max-width: 860px) {
   .auth-mbrand { display: flex; }
   dialog.auth[open] { display: block; }
