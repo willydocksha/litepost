@@ -318,7 +318,7 @@ function kvEditor(arr) {
       h('input', { type: 'checkbox', checked: row.on, onchange: (e) => (row.on = e.target.checked) }),
       h('input', { placeholder: 'key', value: row.key, oninput: (e) => { row.key = e.target.value; ensureTail(); } }),
       h('input', { placeholder: 'value', value: row.value, oninput: (e) => { row.value = e.target.value; ensureTail(); } }),
-      h('button', { class: 'x', title: 'remove', onclick: () => { arr.splice(arr.indexOf(row), 1); draw(); } }, '×'));
+      h('button', { class: 'x', title: 'Remove row', onclick: () => { arr.splice(arr.indexOf(row), 1); draw(); } }, '×'));
   const draw = () => {
     box.replaceChildren();
     arr.forEach((r) => box.append(rowEl(r)));
@@ -594,7 +594,7 @@ const reqRow = (it, showPath) =>
     h('span', { class: 'name' }, it.data.name || it.path.split('/').pop(),
       showPath ? h('div', { class: 'path' }, it.path.split('/').slice(0, -1).join(' / ')) : null),
     h('button', {
-      class: 'kebab', title: 'more',
+      class: 'kebab', title: 'More actions',
       onclick: (e) => { e.stopPropagation(); menu(e.currentTarget, [['Delete', () => delReq(it), true]]); },
     }, icon('kebab')));
 
@@ -678,7 +678,7 @@ async function renderHistory(box) {
         h('span', { class: 'm ' + x.method }, x.method),
         h('span', { class: 'name' }, x.url.replace(/^https?:\/\//, '')),
         h('button', {
-          class: 'kebab', title: 'more',
+          class: 'kebab', title: 'More actions',
           onclick: (e) => {
             e.stopPropagation();
             menu(e.currentTarget, [['Delete', async () => { await api('/api/history?id=' + x.id, { method: 'DELETE' }); renderSide(); }, true]]);
@@ -882,6 +882,173 @@ async function importFiles(files) {
     drawEnv();
   }
   await tell(msgs.join('\n'), 'Import done');
+}
+
+// ---------- paste a cURL command ----------
+
+// split a shell command into words, handles quotes, $'..' and line continuations
+function shellSplit(s) {
+  const src = s.replace(/\\\r?\n/g, ' ');
+  const out = [];
+  let cur = '';
+  let has = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === "'" || (c === '$' && src[i + 1] === "'")) {
+      // single quotes are literal, $'..' understands a few escapes
+      const ansi = c === '$';
+      i += ansi ? 2 : 1;
+      has = true;
+      while (i < src.length && src[i] !== "'") {
+        if (ansi && src[i] === '\\') {
+          const n = src[++i];
+          cur += n === 'n' ? '\n' : n === 't' ? '\t' : n === 'r' ? '\r' : n;
+        } else cur += src[i];
+        i++;
+      }
+    } else if (c === '"') {
+      i++;
+      has = true;
+      while (i < src.length && src[i] !== '"') {
+        if (src[i] === '\\' && '"\\$`'.includes(src[i + 1])) i++;
+        cur += src[i++];
+      }
+    } else if (c === '\\') cur += src[++i] ?? '';
+    else if (/\s/.test(c)) {
+      if (has || cur) out.push(cur);
+      cur = '';
+      has = false;
+    } else {
+      cur += c;
+      has = true;
+    }
+  }
+  if (has || cur) out.push(cur);
+  return out;
+}
+
+// turn a curl command into a litepost request, throws when it is not curl
+function parseCurl(text) {
+  const t = shellSplit(text.trim());
+  if (t[0] !== 'curl') throw new Error('not a curl command');
+  const o = { method: '', url: '', headers: [], data: [], form: [], user: '', get: false, head: false, json: false };
+  const SHORT_ARG = 'XHdFubAeoxm';
+  const LONG_ARG = new Set(['connect-timeout', 'max-time', 'proxy', 'output', 'cacert', 'cert', 'key', 'retry', 'resolve', 'limit-rate', 'write-out', 'cookie-jar', 'interface', 'proxy-user', 'dns-servers', 'retry-delay', 'max-redirs']);
+  // apply one option with its value
+  const apply = (name, val) => {
+    if (name === 'X' || name === 'request') o.method = val.toUpperCase();
+    else if (name === 'H' || name === 'header') o.headers.push(val);
+    else if (['d', 'data', 'data-raw', 'data-binary', 'data-ascii', 'data-urlencode'].includes(name)) o.data.push(name === 'data-urlencode' && !val.includes('=') ? encodeURIComponent(val) : val);
+    else if (name === 'json') { o.data.push(val); o.json = true; }
+    else if (name === 'F' || name === 'form') o.form.push(val);
+    else if (name === 'u' || name === 'user') o.user = val;
+    else if (name === 'b' || name === 'cookie') o.headers.push('Cookie: ' + val);
+    else if (name === 'A' || name === 'user-agent') o.headers.push('User-Agent: ' + val);
+    else if (name === 'e' || name === 'referer') o.headers.push('Referer: ' + val);
+    else if (name === 'url') o.url = val;
+  };
+  for (let i = 1; i < t.length; i++) {
+    const w = t[i];
+    if (w.startsWith('--')) {
+      const eq = w.indexOf('=');
+      const name = (eq > 0 ? w.slice(2, eq) : w.slice(2));
+      const inline = eq > 0 ? w.slice(eq + 1) : null;
+      if (name === 'get') o.get = true;
+      else if (name === 'head') o.head = true;
+      else if (['request', 'header', 'data', 'data-raw', 'data-binary', 'data-ascii', 'data-urlencode', 'json', 'form', 'user', 'cookie', 'user-agent', 'referer', 'url'].includes(name)) apply(name, inline ?? t[++i] ?? '');
+      else if (LONG_ARG.has(name) && inline == null) i++;
+    } else if (w.startsWith('-') && w.length > 1) {
+      // short flags can be grouped, an option with a value takes the rest or the next word
+      for (let k = 1; k < w.length; k++) {
+        const f = w[k];
+        if (SHORT_ARG.includes(f)) {
+          apply(f, w.slice(k + 1) || t[++i] || '');
+          break;
+        }
+        if (f === 'G') o.get = true;
+        if (f === 'I') o.head = true;
+      }
+    } else if (!o.url) o.url = w;
+  }
+  if (!o.url) throw new Error('no url found');
+
+  // url and query params
+  let url = o.url;
+  const q = url.indexOf('?');
+  let params = [];
+  const dec = (s) => { try { return decodeURIComponent(s.replace(/\+/g, ' ')); } catch { return s; } };
+  const toRows = (str) => str.split('&').filter(Boolean).map((p) => { const e = p.indexOf('='); return { on: true, key: dec(e < 0 ? p : p.slice(0, e)), value: e < 0 ? '' : dec(p.slice(e + 1)) }; });
+  if (q >= 0) { params = toRows(url.slice(q + 1)); url = url.slice(0, q); }
+
+  // headers, with bearer and basic moved into the auth tab
+  const headers = [];
+  const auth = { type: 'inherit', token: '', user: '', pass: '', keyName: '', keyValue: '', addTo: 'HEADERS' };
+  let ct = '';
+  for (const line of o.headers) {
+    const c = line.indexOf(':');
+    if (c < 1) continue;
+    const key = line.slice(0, c).trim();
+    const value = line.slice(c + 1).trim();
+    if (/^authorization$/i.test(key) && /^bearer\s+/i.test(value)) { auth.type = 'bearer'; auth.token = value.replace(/^bearer\s+/i, ''); continue; }
+    if (/^authorization$/i.test(key) && /^basic\s+/i.test(value)) {
+      try {
+        const [u, ...p] = atob(value.replace(/^basic\s+/i, '')).split(':');
+        Object.assign(auth, { type: 'basic', user: u, pass: p.join(':') });
+        continue;
+      } catch { /* keep as a plain header */ }
+    }
+    if (/^content-type$/i.test(key)) ct = value;
+    headers.push({ on: true, key, value });
+  }
+  if (o.user) {
+    const [u, ...p] = o.user.split(':');
+    Object.assign(auth, { type: 'basic', user: u, pass: p.join(':') });
+  }
+
+  // body: -G moves data into the query string
+  const body = { type: 'none', content: '', form: [], contentType: '' };
+  const raw = o.data.join('&');
+  if (o.get && raw) params.push(...toRows(raw));
+  else if (o.form.length) {
+    body.type = 'multipart';
+    body.form = o.form.map((f) => { const e = f.indexOf('='); return { on: true, key: e < 0 ? f : f.slice(0, e), value: e < 0 || f[e + 1] === '@' ? '' : f.slice(e + 1) }; });
+    // the multipart boundary is set when sending
+    const i = headers.findIndex((h) => /^content-type$/i.test(h.key));
+    if (i >= 0) headers.splice(i, 1);
+  } else if (raw) {
+    const looksJson = /^\s*[\[{]/.test(raw);
+    if (o.json || /json/i.test(ct) || (!ct && looksJson)) {
+      body.type = 'json';
+      body.content = raw;
+      const i = headers.findIndex((h) => /^content-type$/i.test(h.key) && /application\/json/i.test(h.value));
+      if (i >= 0) headers.splice(i, 1);
+    } else if (/x-www-form-urlencoded/i.test(ct) || !ct) {
+      body.type = 'form';
+      body.form = toRows(raw);
+      const i = headers.findIndex((h) => /^content-type$/i.test(h.key));
+      if (i >= 0) headers.splice(i, 1);
+    } else {
+      body.type = 'text';
+      body.content = raw;
+      body.contentType = ct;
+    }
+  }
+  const method = o.head ? 'HEAD' : o.method || ((raw || o.form.length) && !o.get ? 'POST' : 'GET');
+  return { method, url, params, headers, body, auth };
+}
+
+// fill the editor from a pasted curl command
+function applyCurl(text) {
+  let r;
+  try {
+    r = parseCurl(text);
+  } catch (e) {
+    return toast('Could not read that cURL command: ' + e.message);
+  }
+  Object.assign(state.cur, r);
+  state.reqTab = r.body.type !== 'none' && !r.params.length && !r.headers.length ? 'body' : state.reqTab;
+  renderReq();
+  toast('Request filled from cURL');
 }
 
 // ---------- export ----------
@@ -1305,6 +1472,11 @@ function init() {
   const wsBtn = h('button', { type: 'button', class: 'dd ws-dd', id: 'ws-btn', onclick: () => wsMenu(wsBtn) }, h('span', { class: 'dd-label' }, 'Workspace'), icon('chevron', 15));
   $('#ws-slot').replaceWith(wsBtn);
   $('#url').oninput = (e) => (state.cur.url = e.target.value);
+  // pasting a curl command fills the whole request
+  $('#url').addEventListener('paste', (e) => {
+    const t = (e.clipboardData?.getData('text') || '').trim();
+    if (/^curl\s/i.test(t)) { e.preventDefault(); applyCurl(t); }
+  });
   $('#send').onclick = send;
   $('#save').onclick = save;
   $('#curl').onclick = copyCurl;

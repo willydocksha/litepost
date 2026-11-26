@@ -101,7 +101,7 @@ Every tool that changes data defaults to `dry_run: true` and only previews. The 
 - Body types: none, JSON, text, form (urlencoded), multipart (text fields)
 - Auth: none, inherit, bearer, basic, API key (header or query)
 - Requests are sent from the local server, so there are no CORS problems
-- Copy the current request as a cURL command
+- Copy the current request as a cURL command, or paste a cURL command into the URL field to fill the whole request (method, url, query, headers, body, bearer and basic auth)
 
 ### Workspaces
 - One workspace per project, each with its own collections, environments and history
