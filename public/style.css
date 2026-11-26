@@ -439,3 +439,26 @@ body.side-off .topbar #side-toggle { display: inline-flex; }
 .bodywrap textarea.body::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); color: transparent; }
 .body-hl { position: absolute; inset: 0; margin: 0; border: 1px solid transparent; padding: 7px 11px; overflow: hidden; pointer-events: none; white-space: pre-wrap; word-break: break-all; font: 13px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--text); background: none; }
 .jc { color: var(--jc); font-style: italic; }
+
+/* history page */
+#hist-page { display: none; }
+body.hist-on #hist-page { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); gap: 12px; flex: 1; min-height: 0; }
+body.hist-on main > .bar, body.hist-on #url-prev, body.hist-on main > .panel { display: none; }
+.hp-list, .hp-detail { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); min-height: 0; overflow: auto; }
+.hp-list { padding: 0 6px 8px; }
+.hp-top { position: sticky; top: 0; background: var(--panel); padding: 10px 4px 4px; z-index: 1; }
+.hp-top input { width: 100%; }
+.hp-top .hbar { padding: 6px 6px 0; }
+.hp-detail { padding: 14px 16px; overflow-x: hidden; }
+.hd-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.hd-top .grow { flex: 1; }
+.hd-url { order: 5; flex: 1 1 100%; min-width: 0; font: 13.5px ui-monospace, "SF Mono", Menlo, Consolas, monospace; word-break: break-all; }
+.hd-meta { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; color: var(--muted); padding: 10px 0 14px; }
+.hd-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 14px; align-items: start; }
+.hd-card { min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--inset); }
+.hd-card h3 { margin: 0 0 6px; font-size: 13px; }
+.hd-sub { color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .6px; margin: 12px 0 6px; }
+.hd-tbl { font-size: 12.5px; }
+.hd-tbl td:first-child { color: var(--muted); width: 38%; }
+.hd-body { margin: 0; white-space: pre-wrap; word-break: break-all; background: var(--code); border: 1px solid var(--line); padding: 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.6; max-height: 420px; overflow: auto; }
+.hd-none { color: var(--muted); font-size: 12.5px; }

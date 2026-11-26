@@ -846,7 +846,7 @@ async function send() {
   // the response belongs to the tab that sent it, it may not be the active one anymore
   if (state.tab === tab) renderRes();
   renderTabs();
-  if (state.side === 'hist') renderSide();
+  if (state.histPage) renderHistoryPage();
 }
 
 // human readable size
@@ -949,6 +949,7 @@ function open(path, data, histId = null, prefix = '') {
 
 // switch the editor to a tab
 function activate(t) {
+  hideHistory();
   state.tab = t;
   // expand all parent folders so the request is visible in the tree
   const parts = (t.curPath || '').split('/');
@@ -988,14 +989,16 @@ function renderTabs(scroll) {
   const bar = $('#tabbar');
   bar.replaceChildren(...state.tabs.map((t) =>
     h('div', {
-      class: 'rtab' + (t === state.tab ? ' on' : ''), title: t.curPath || t.cur.url || '',
-      onclick: () => { if (t !== state.tab) activate(t); },
+      class: 'rtab' + (t === state.tab && !state.histPage ? ' on' : ''), title: t.curPath || t.cur.url || '',
+      onclick: () => { if (t !== state.tab || state.histPage) activate(t); },
       onauxclick: (e) => { if (e.button === 1) { e.preventDefault(); closeTab(t); } },
     },
     h('span', { class: 'm ' + t.cur.method }, t.cur.method),
     h('span', { class: 'rt-name' }, tabName(t)),
     t.sending ? h('span', { class: 'rt-spin' }) : isDirty(t) ? h('span', { class: 'rt-dot', title: 'Unsaved changes' }) : null,
     h('button', { class: 'rt-x', title: 'Close tab', onclick: (e) => { e.stopPropagation(); closeTab(t); } }, icon('close', 12)))),
+  ...(state.histPage ? [h('div', { class: 'rtab on', title: 'History' }, icon('clock', 14), h('span', { class: 'rt-name' }, 'History'),
+    h('button', { class: 'rt-x', title: 'Close History', onclick: (e) => { e.stopPropagation(); activate(state.tab); } }, icon('close', 12)))] : []),
   h('button', { class: 'rt-new', title: 'New tab', onclick: () => { state.savePrefix = ''; state.tabs.push(mkTab()); activate(state.tabs[state.tabs.length - 1]); } }, icon('plus', 15)));
   if (scroll) bar.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   saveTabs();
@@ -1208,39 +1211,92 @@ async function openHistory(id) {
   renderRes();
 }
 
-// history tab: grouped by day, newest first
-async function renderHistory(box) {
-  const list = await api('/api/history');
-  if (state.side !== 'hist') return;
-  box.replaceChildren();
-  if (!list.length) return box.append(emptyState('clock', 'No history yet', 'Requests you send show up here'));
-  box.append(h('div', { class: 'hbar' }, h('span', { class: 'grow' }, `${list.length} requests`),
-    h('button', {
-      onclick: async () => {
-        if (!(await ask('Delete all history? This cannot be undone.', { title: 'Clear history', ok: 'Clear all', danger: true }))) return;
-        await api('/api/history', { method: 'DELETE' });
-        state.histId = null;
-        renderSide();
-      },
-    }, 'Clear all')));
+// ---------- history page ----------
+// its own page in the main area, opened from one tab in the strip
+const hist = { list: [], sel: null, q: '', built: false };
+
+function showHistory() {
+  state.histPage = true;
+  document.body.classList.add('hist-on');
+  renderSide();
+  renderTabs(true);
+  renderHistoryPage();
+}
+function hideHistory() {
+  state.histPage = false;
+  document.body.classList.remove('hist-on');
+}
+
+// headers as a small table
+const hdTable = (pairs) => (pairs.length
+  ? h('table', { class: 'hd-tbl' }, pairs.map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', {}, String(v)))))
+  : h('div', { class: 'hd-none' }, 'No headers'));
+
+// body block, json is pretty printed and colored
+function bodyBlock(raw, note) {
+  const pre = h('pre', { class: 'hd-body' });
+  if (!raw) return h('div', { class: 'hd-none' }, 'No body');
+  let text = raw;
+  let json = false;
+  try { text = JSON.stringify(JSON.parse(raw), null, 2); json = true; } catch { /* keep raw */ }
+  if (json && text.length < 200000) pre.innerHTML = hlJson(text, {});
+  else pre.textContent = text.length > 200000 ? text.slice(0, 200000) + '\n\n… cut for display' : text;
+  if (note) pre.append('\n\n' + note);
+  return pre;
+}
+
+const hdCard = (title, ...kids) => h('section', { class: 'hd-card' }, h('h3', {}, title), ...kids);
+const hdSub = (t) => h('div', { class: 'hd-sub' }, t);
+
+// one entry in full: request and response side by side
+function paintHistDetail(e) {
+  const box = $('#hp-detail');
+  const r = e.req || {};
+  const s = e.res || {};
+  const mp = r.multipart ? '[multipart/form-data]\n' + r.multipart.map((f) => `${f.key} = ${f.value}`).join('\n') : null;
+  box.replaceChildren(
+    h('div', { class: 'hd-top' },
+      h('span', { class: 'm ' + r.method }, r.method),
+      h('span', { class: 'grow' }),
+      h('button', { class: 'primary', onclick: () => { hideHistory(); openHistory(e.id); } }, 'Open in editor'),
+      h('button', { onclick: async () => { await api('/api/history?id=' + e.id, { method: 'DELETE' }); hist.sel = null; renderHistoryPage(); } }, 'Delete'),
+      h('span', { class: 'hd-url' }, r.url)),
+    h('div', { class: 'hd-meta' },
+      s.error ? h('span', { class: 'pill s0' }, 'Error') : h('span', { class: 'pill s' + String(s.status)[0] }, `${s.status} ${s.statusText || ''}`),
+      h('span', { class: 'stat' }, 'Time ', h('b', {}, s.time + ' ms')),
+      s.error ? null : h('span', { class: 'stat' }, 'Size ', h('b', {}, fmtSize(s.size))),
+      h('span', { class: 'stat' }, new Date(e.at).toLocaleString())),
+    h('div', { class: 'hd-grid' },
+      hdCard('Request', hdSub('Headers'), hdTable(Object.entries(r.headers || {})), hdSub('Body'), mp ? h('pre', { class: 'hd-body' }, mp) : bodyBlock(r.body)),
+      hdCard('Response', s.error ? h('pre', { class: 'hd-body' }, s.error)
+        : [hdSub('Headers'), hdTable(s.headers || []), hdSub('Body'), bodyBlock(s.body, s.truncated ? '… truncated' : '')])));
+}
+
+async function selectHist(id) {
+  hist.sel = id;
+  paintHistList();
+  const e = await api('/api/history/' + encodeURIComponent(id));
+  if (hist.sel !== id) return;
+  if (e.error) return toast('History entry not found');
+  paintHistDetail({ ...e, id });
+}
+
+// list grouped by day, newest first
+function paintHistList() {
+  const rows = $('#hp-rows');
+  const q = hist.q.trim().toLowerCase();
+  const list = q ? hist.list.filter((x) => `${x.method} ${x.url} ${x.error ? 'err' : x.status}`.toLowerCase().includes(q)) : hist.list;
+  $('#hp-count').textContent = `${hist.list.length} requests`;
+  rows.replaceChildren();
+  if (!list.length) return rows.append(emptyState('clock', hist.list.length ? 'No match' : 'No history yet', hist.list.length ? 'Try a different filter' : 'Requests you send show up here'));
   let lastDay = '';
-  for (const x of list) {
+  for (const x of list.slice(0, 500)) {
     const day = dayLabel(x.at);
-    if (day !== lastDay) { box.append(h('div', { class: 'hday' }, day)); lastDay = day; }
-    const sc = x.error ? 'ERR' : x.status;
-    box.append(h('div', { class: 'hrow' + (state.histId === x.id ? ' on' : ''), title: x.url, onclick: () => openHistory(x.id) },
-      h('div', { class: 'hl1' },
-        h('span', { class: 'm ' + x.method }, x.method),
-        h('span', { class: 'name' }, x.url.replace(/^https?:\/\//, '')),
-        h('button', {
-          class: 'kebab', title: 'More actions',
-          onclick: (e) => {
-            e.stopPropagation();
-            menu(e.currentTarget, [['Delete', async () => { await api('/api/history?id=' + x.id, { method: 'DELETE' }); renderSide(); }, true]]);
-          },
-        }, icon('kebab'))),
+    if (day !== lastDay) { rows.append(h('div', { class: 'hday' }, day)); lastDay = day; }
+    rows.append(h('div', { class: 'hrow' + (hist.sel === x.id ? ' on' : ''), title: x.url, onclick: () => selectHist(x.id) },
+      h('div', { class: 'hl1' }, h('span', { class: 'm ' + x.method }, x.method), h('span', { class: 'name' }, x.url.replace(/^https?:\/\//, ''))),
       h('div', { class: 'hl2' },
-        h('span', { class: 'sc s' + (x.error ? 0 : String(x.status)[0]) }, sc),
+        h('span', { class: 'sc s' + (x.error ? 0 : String(x.status)[0]) }, x.error ? 'ERR' : x.status),
         h('span', {}, x.time + ' ms'),
         x.error ? null : h('span', {}, fmtSize(x.size)),
         h('span', { class: 'grow' }),
@@ -1248,13 +1304,38 @@ async function renderHistory(box) {
   }
 }
 
+async function renderHistoryPage() {
+  const page = $('#hist-page');
+  if (!hist.built) {
+    hist.built = true;
+    page.append(
+      h('div', { class: 'hp-list' },
+        h('div', { class: 'hp-top' },
+          h('input', { id: 'hq', placeholder: 'Filter by method, url or status…', spellcheck: false, oninput: (e) => { hist.q = e.target.value; paintHistList(); } }),
+          h('div', { class: 'hbar' }, h('span', { class: 'grow', id: 'hp-count' }),
+            h('button', {
+              onclick: async () => {
+                if (!(await ask('Delete all history? This cannot be undone.', { title: 'Clear history', ok: 'Clear all', danger: true }))) return;
+                await api('/api/history', { method: 'DELETE' });
+                hist.sel = null;
+                renderHistoryPage();
+              },
+            }, 'Clear all'))),
+        h('div', { id: 'hp-rows' })),
+      h('div', { class: 'hp-detail', id: 'hp-detail' }));
+  }
+  hist.list = await api('/api/history');
+  if (!state.histPage) return;
+  if (!hist.list.some((x) => x.id === hist.sel)) hist.sel = hist.list[0]?.id || null;
+  paintHistList();
+  if (hist.sel) selectHist(hist.sel);
+  else $('#hp-detail').replaceChildren(emptyState('clock', 'Nothing selected', 'Pick a request on the left to see it in full'));
+}
+
 // render sidebar (collections, search results or history)
 async function renderSide() {
-  document.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', b.dataset.side === state.side));
-  $('#q').style.display = state.side === 'col' ? '' : 'none';
-  $('.toolbar').style.display = state.side === 'col' ? '' : 'none';
+  document.querySelectorAll('[data-side]').forEach((b) => b.classList.toggle('on', (b.dataset.side === 'hist') === !!state.histPage));
   const box = $('#side-body');
-  if (state.side === 'hist') return renderHistory(box);
   box.replaceChildren();
   if (!state.items.length && !Object.keys(state.folders).length) return box.append(emptyState('box', 'No saved requests', 'Press Save on a request, or import from Postman, Insomnia or Hoppscotch'));
   // search mode shows a flat filtered list
@@ -2124,7 +2205,7 @@ function init() {
   $('#curl').onclick = copyCurl;
   $('#new').onclick = () => open(null, newReq());
   $('#newfolder').onclick = () => newFolder();
-  document.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => { state.side = b.dataset.side; renderSide(); }));
+  document.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => { if (b.dataset.side === 'hist') return showHistory(); if (state.histPage) { hideHistory(); activate(state.tab); } }));
   $('#q').oninput = (e) => { state.q = e.target.value; renderSide(); };
 
   // toolbar icons and collapse all
