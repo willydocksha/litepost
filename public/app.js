@@ -873,6 +873,7 @@ function renderRes() {
   const body = $('#res-body');
   meta.replaceChildren();
   body.replaceChildren();
+  body.classList.remove('has-frame');
   // request in flight: spinner, live timer and a cancel button
   const tab = state.tab;
   if (tab.sending) {
@@ -904,6 +905,15 @@ function renderRes() {
   if (isJson) {
     meta.querySelector('.grow')?.after(h('button', { class: 'ghost', onclick: () => { state.resRaw = !state.resRaw; renderRes(); } }, state.resRaw ? 'Pretty' : 'Raw'));
     if (state.resRaw) { text = res.body; isJson = false; }
+  }
+  // html responses (django pages, error screens) render in a sandboxed frame, scripts stay off
+  const ct = (res.headers.find(([k]) => k.toLowerCase() === 'content-type') || [])[1] || '';
+  if (!isJson && (/html/i.test(ct) || /^\s*(<!doctype html|<html)/i.test(res.body))) {
+    meta.querySelector('.grow')?.after(h('button', { class: 'ghost', onclick: () => { state.htmlRaw = !state.htmlRaw; renderRes(); } }, state.htmlRaw ? 'Preview' : 'Raw'));
+    if (!state.htmlRaw) {
+      body.classList.add('has-frame');
+      return body.append(h('iframe', { class: 'res-frame', sandbox: '', srcdoc: res.body, title: 'HTML response' }));
+    }
   }
   const pre = h('pre', {});
   // color json tokens, text is escaped first so nothing from the response runs as html
