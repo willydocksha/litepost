@@ -819,7 +819,7 @@ const fmtSize = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 102
 function reqText(q) {
   let t = `${q.method} ${q.url}\n\n` + Object.entries(q.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n');
   if (q.multipart) t += '\n\n[multipart/form-data]\n' + q.multipart.map((f) => `${f.key} = ${f.file ? '@' + f.file.name : f.fileName ? '@' + f.fileName : f.value}`).join('\n');
-  else if (q.body) t += '\n\n' + q.body;
+  else if (q.body) { let b = q.body; try { b = JSON.stringify(JSON.parse(b), null, 2); } catch { /* keep raw */ } t += '\n\n' + b; }
   return t;
 }
 
@@ -863,6 +863,11 @@ function renderRes() {
   let text = res.body;
   let isJson = false;
   try { text = JSON.stringify(JSON.parse(res.body), null, 2); isJson = true; } catch { /* keep raw text */ }
+  // pretty/raw switch, only for json
+  if (isJson) {
+    meta.querySelector('.grow')?.after(h('button', { class: 'ghost', onclick: () => { state.resRaw = !state.resRaw; renderRes(); } }, state.resRaw ? 'Pretty' : 'Raw'));
+    if (state.resRaw) { text = res.body; isJson = false; }
+  }
   const pre = h('pre', {});
   // color json tokens, text is escaped first so nothing from the response runs as html
   if (isJson && text.length < 400000) {
