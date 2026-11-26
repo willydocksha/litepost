@@ -1934,10 +1934,16 @@ function exportMenu(folder = '') {
     h('span', { class: 'xtxt' }, h('b', {}, label), h('small', {}, desc)));
   const incl = h('div', {}, h('div', { class: 'menu-h' }, 'Include'),
     h('div', { class: 'xrow' }, parts.map((o) => radio('xpart', o, o[0] === pick, (k) => { pick = k; }))));
-  const body = h('div', { class: 'xp' },
-    h('div', {}, h('div', { class: 'menu-h' }, 'Format'),
-      h('div', { class: 'xrow' }, formats.map((o) => radio('xfmt', o, o[0] === fmt, (k) => { fmt = k; incl.hidden = k !== 'litepost'; })))),
-    incl,
+  const fmtBox = h('div', {}, h('div', { class: 'menu-h' }, 'Format'),
+    h('div', { class: 'xrow' }, formats.map((o) => radio('xfmt', o, o[0] === fmt, (k) => {
+      fmt = k;
+      // include only applies to the litepost format, others have a fixed content
+      incl.classList.toggle('off', k !== 'litepost');
+      incl.querySelectorAll('input').forEach((i) => { i.disabled = k !== 'litepost'; });
+      hint.textContent = k === 'postman' ? 'Postman files hold collections only, environments are not included.' : k === 'insomnia' ? 'Insomnia files hold collections and environments.' : '';
+    }))));
+  const hint = h('p', { class: 'note' }, '');
+  const body = h('div', { class: 'xp' }, incl, fmtBox, hint,
     h('p', { class: 'note' }, 'The file may contain tokens and secrets. Check it before you share it.'));
   modal({
     title: folder ? `Export folder “${ws}”` : 'Export', content: body, cls: 'wide xport',
