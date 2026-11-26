@@ -1290,9 +1290,9 @@ async function importFiles(files) {
       else if (r.kind === 'environments') msgs.push(`${f.name}: ${r.envs} environments, ${r.vars} variables`);
       else {
         let m = `${f.name}: ${r.requests} requests in ${r.folders} folders`;
-        if (r.envs) m += `\n  + ${r.envs} environments, ${r.vars} variables`;
-        if (r.unsupportedAuth) m += `\n  ⚠ ${r.unsupportedAuth} requests use an auth type not supported yet (set to none)`;
-        if (r.fileFields) m += `\n  ⚠ ${r.fileFields} file fields were imported without their file. Choose the file again in the Body tab`;
+        if (r.envs) m += `\n+ ${r.envs} environments, ${r.vars} variables`;
+        if (r.unsupportedAuth) m += `\n⚠ ${r.unsupportedAuth} requests use an auth type not supported yet (set to none)`;
+        if (r.fileFields) m += `\n⚠ ${r.fileFields} file fields were imported without their file. Choose the file again in the Body tab`;
         msgs.push(m);
       }
     } catch (e) {
