@@ -1907,30 +1907,28 @@ function exportMenu() {
   };
   // one modal for every export entry point, pick a format then confirm
   const groups = [
-    ['This workspace', [
-      ['all', 'Everything', 'Requests and environments, good for backups'],
-      ['col', 'Collections only', 'All requests and folders, no environments'],
+    ['litepost format, import it back here or share it with another litepost user', [
+      ['all', 'Everything', 'Requests, folders and environments'],
+      ['col', 'Collections only', 'Requests and folders, no environments'],
       ['env', 'Environments only', 'Variables of every environment'],
     ]],
     ['For other tools', [
-      ['postman', 'Postman', 'Collection v2.1, environments are not included'],
-      ['insomnia', 'Insomnia', 'Export v4 with folders, requests and environments'],
+      ['postman', 'Postman', 'Collection v2.1, environments not included'],
+      ['insomnia', 'Insomnia', 'Export v4 with environments'],
     ]],
   ];
-  // checkboxes, several formats can be picked at once
-  const picked = new Set(['all']);
-  let okBtn;
-  const sync = () => { if (okBtn) okBtn.disabled = !picked.size; };
+  // radio buttons, one format at a time
+  let pick = 'all';
   const body = h('div', { class: 'xp' }, groups.map(([title, opts]) => h('div', {},
     h('div', { class: 'menu-h' }, title),
     h('div', { class: 'xrow' }, opts.map(([key, name, desc]) => h('label', { class: 'xopt' },
-      h('input', { type: 'checkbox', checked: picked.has(key), onchange: (e) => { e.target.checked ? picked.add(key) : picked.delete(key); sync(); } }),
-      h('span', { class: 'xtxt' }, h('b', {}, name), h('small', {}, desc))))))));
+      h('input', { type: 'radio', name: 'xfmt', checked: key === pick, onchange: () => { pick = key; } }),
+      h('span', { class: 'xtxt' }, h('b', {}, name), h('small', {}, desc))))))),
+  h('p', { class: 'note' }, 'The file may contain tokens and secrets. Check it before you share it.'));
   modal({
     title: 'Export', content: body, cls: 'wide xport',
     buttons: [{ label: 'Cancel', value: null, cancel: true }, { label: 'Export', value: 'go', cls: 'primary' }],
-    onOpen: (d) => { okBtn = d.querySelector('.row-end button:last-child'); sync(); },
-  }).then((v) => { if (v === 'go' && picked.size) runAll([...picked]); });
+  }).then((v) => { if (v === 'go') runAll([pick]); });
 }
 
 // ---------- accounts ----------

@@ -503,3 +503,8 @@ dialog.modal.xport { width: min(640px, 94vw); }
 .xrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-bottom: 4px; }
 .xrow .xopt { margin: 0; align-items: flex-start; }
 .xrow .xopt input { margin-top: 2px; }
+
+/* custom radio, same look as the checkbox */
+input[type=radio] { appearance: none; -webkit-appearance: none; width: 16px; height: 16px; padding: 0; border-radius: 50%; border: 1.5px solid var(--line); background: var(--inset); display: inline-grid; place-content: center; cursor: pointer; flex: none; }
+input[type=radio]:checked { border-color: var(--accent); }
+input[type=radio]:checked::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
