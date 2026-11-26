@@ -1875,10 +1875,36 @@ function wsMenu(anchor) {
     ...state.wsList.map((w) => ({ label: w.name + (w.role === 'owner' ? '' : ` (${w.role})`), selected: w.id === state.ws, onpick: () => w.id !== state.ws && switchWs(w.id) })),
     { header: 'Manage' },
     { label: 'New workspace…', onpick: newWorkspace },
+    myRole() !== 'viewer' ? { label: 'Convert <<var>> to {{var}}', onpick: convertVars } : null,
     state.teams ? { label: 'Members…', onpick: membersDialog } : null,
     owner ? { label: 'Rename…', onpick: renameWorkspace } : null,
     owner ? { label: 'Delete…', danger: true, onpick: deleteWorkspace } : null,
   ], { matchWidth: true });
+}
+
+// rewrite saved requests from <<var>> to {{var}}, the server converts while importing
+async function convertVars() {
+  const re = /<<\s*[\w.-]+\s*>>/;
+  const items = state.items.filter((i) => re.test(JSON.stringify(i.data)));
+  const folders = Object.fromEntries(Object.entries(state.folders).filter(([, m]) => re.test(JSON.stringify(m))));
+  if (!items.length && !Object.keys(folders).length) return toast('Nothing to convert');
+  if (!(await ask(`Change <<var>> to {{var}} in ${items.length} request${items.length === 1 ? '' : 's'}${Object.keys(folders).length ? ' and some folders' : ''}? Both work when sending, {{var}} is what Postman uses.`, { title: 'Convert variables', ok: 'Convert' }))) return;
+  const bz = busy('Converting…');
+  await bz.painted;
+  try {
+    const r = await api('/api/import', { method: 'POST', body: JSON.stringify({ litepost: 1, collections: items, folders }) });
+    if (r.error) return tell(r.error, 'Could not convert');
+    // open tabs follow the new content unless they have edits
+    state.tabs.forEach((t) => {
+      const it = items.find((i) => i.path === t.curPath);
+      if (it && !isDirty(t)) { t.cur = normReq(JSON.parse(JSON.stringify(it.data).replace(/<<\s*([\w.-]+)\s*>>/g, '{{$1}}'))); t.saved = snap(t.cur); }
+    });
+    await loadTree();
+    activate(state.tab);
+  } finally {
+    bz.done();
+  }
+  toast('Converted');
 }
 
 // account button at the bottom of the sidebar, shows who is signed in

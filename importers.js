@@ -464,7 +464,7 @@ function importLitepost(d) {
   return out;
 }
 
-function importData(data) {
+function importRaw(data) {
   // single object formats first: insomnia, postman collection, postman environment
   if (data && !Array.isArray(data) && typeof data === 'object') {
     if (data.litepost === 1) return importLitepost(data);
@@ -477,6 +477,16 @@ function importData(data) {
   if (list.every((x) => Array.isArray(x.variables))) return importEnvs(list);
   if (list.every((x) => Array.isArray(x.folders) || Array.isArray(x.requests))) return importCollections(list);
   return { error: 'unknown format. Supported: Hoppscotch, Postman (collection v2 and environment) and Insomnia v4 JSON exports' };
+}
+
+// Hoppscotch style <<var>> becomes {{var}} so requests match Postman and everything else
+const VAR_RE = /<<\s*([\w.-]+)\s*>>/g;
+const toBraces = (v) => JSON.parse(JSON.stringify(v).replace(VAR_RE, '{{$1}}'));
+function importData(data) {
+  const r = importRaw(data);
+  if (r.requests) r.requests = toBraces(r.requests);
+  if (r.folders) r.folders = toBraces(r.folders);
+  return r;
 }
 
 module.exports = { clean, importData };
