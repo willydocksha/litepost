@@ -360,3 +360,8 @@ dialog.auth::backdrop { background: #0b1020; }
 .switch input:focus-visible + .sw { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 2px; }
 
 .dlg-x { margin-left: 8px; padding: 5px; line-height: 0; }
+
+/* row busy state */
+.item.working, .frow.working { opacity: .55; pointer-events: none; }
+.item.working .kebab, .frow.working .kebab { display: none; }
+.item.working::after, .frow.working::after { content: ''; position: absolute; right: 10px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: lp-spin .7s linear infinite; }

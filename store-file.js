@@ -136,6 +136,9 @@ module.exports = function fileStore(root) {
       fs.rmSync(reqFile(ws, rel), { force: true });
       prune(ws, path.dirname(reqFile(ws, rel)));
     },
+    async delRequests(ws, paths) {
+      for (const x of paths) await this.delRequest(ws, x);
+    },
     // meta null removes the folder settings
     async putFolders(ws, list) {
       need(ws);

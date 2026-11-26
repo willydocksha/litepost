@@ -44,7 +44,7 @@ store.folderOp = async (ws, { action, path: p, to }) => {
     return store.putFolders(ws, [{ path: dir, meta: {} }]);
   }
   if (action === 'delete') {
-    for (const i of items.filter((i) => i.path.startsWith(dir + '/'))) await store.delRequest(ws, i.path);
+    await store.delRequests(ws, items.filter((i) => i.path.startsWith(dir + '/')).map((i) => i.path));
     return store.putFolders(ws, Object.keys(folders).filter((f) => under(f, dir)).map((f) => ({ path: f, meta: null })));
   }
   if (action === 'rename') {
@@ -58,7 +58,7 @@ store.folderOp = async (ws, { action, path: p, to }) => {
     const taken = new Set(items.map((i) => i.path));
     if (moving.some((i) => taken.has(swap(i.path)))) throw httpError(409, 'a request with the same name already exists there');
     await store.putRequests(ws, moving.map((i) => ({ path: swap(i.path), data: i.data })));
-    for (const i of moving) await store.delRequest(ws, i.path);
+    await store.delRequests(ws, moving.map((i) => i.path));
     const fm = Object.keys(folders).filter((f) => under(f, dir));
     await store.putFolders(ws, [...fm.map((f) => ({ path: swap(f), meta: folders[f] })), ...fm.map((f) => ({ path: f, meta: null }))]);
     return;

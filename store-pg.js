@@ -176,6 +176,11 @@ module.exports = function pgStore(url) {
       await init();
       await sql`delete from requests where ws = ${id(ws)} and path = ${reqParts(rel).join('/')}`;
     },
+    async delRequests(ws, paths) {
+      await init();
+      id(ws);
+      for (const part of chunks(paths.map((x) => reqParts(x).join('/')), 500)) await sql`delete from requests where ws = ${ws} and path in ${sql(part)}`;
+    },
     // meta null removes the folder settings
     async putFolders(ws, list) {
       await init();

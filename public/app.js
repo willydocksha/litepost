@@ -638,9 +638,11 @@ async function save() {
 // delete a saved request after confirmation
 async function delReq(it) {
   if (!(await ask(`Delete "${it.path}"? This cannot be undone.`, { title: 'Delete request', ok: 'Delete', danger: true }))) return;
-  await api('/api/request?path=' + encodeURIComponent(it.path), { method: 'DELETE' });
-  if (state.curPath === it.path) state.curPath = null;
-  loadTree();
+  await working([it.path], async () => {
+    await api('/api/request?path=' + encodeURIComponent(it.path), { method: 'DELETE' });
+    if (state.curPath === it.path) state.curPath = null;
+    await loadTree();
+  });
 }
 
 // folder and request management
@@ -665,7 +667,7 @@ async function renameFolder(p) {
   if (!n || !n.trim() || n.trim() === p.split('/').pop()) return;
   const parent = p.split('/').slice(0, -1);
   const to = [...parent, n.trim()].join('/');
-  if (!(await folderCall({ action: 'rename', path: p, to }))) return;
+  if (!(await working([p], () => folderCall({ action: 'rename', path: p, to })))) return;
   // keep open state and current request path in sync
   state.openDirs = new Set([...state.openDirs].map((d) => (d === p || d.startsWith(p + '/') ? to + d.slice(p.length) : d)));
   if (state.curPath && state.curPath.startsWith(p + '/')) state.curPath = to + state.curPath.slice(p.length);
@@ -676,7 +678,8 @@ async function delFolder(p) {
   const cnt = state.items.filter((i) => i.path.startsWith(p + '/')).length;
   const msg = cnt ? `Delete folder "${p}" and its ${cnt} request${cnt > 1 ? 's' : ''}? This cannot be undone.` : `Delete empty folder "${p}"?`;
   if (!(await ask(msg, { title: 'Delete folder', ok: 'Delete', danger: true }))) return;
-  if (await folderCall({ action: 'delete', path: p }) && state.curPath && state.curPath.startsWith(p + '/')) state.curPath = null;
+  const ok = await working([p], () => folderCall({ action: 'delete', path: p }));
+  if (ok && state.curPath && state.curPath.startsWith(p + '/')) state.curPath = null;
   renderSide();
 }
 async function renameReq(it) {
@@ -701,9 +704,20 @@ async function loadTree() {
 
 // ---------- sidebar ----------
 
+// rows being deleted or moved show a spinner and ignore clicks
+state.working = new Set();
+const isBusy = (p) => [...state.working].some((w) => p === w || p.startsWith(w + '/'));
+async function working(paths, fn) {
+  paths.forEach((p) => state.working.add(p));
+  renderSide();
+  // let the spinner paint before the request starts
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  try { return await fn(); } finally { paths.forEach((p) => state.working.delete(p)); renderSide(); }
+}
+
 // one clickable request row in the sidebar
 const reqRow = (it, showPath) =>
-  h('div', { class: 'item' + (it.path === state.curPath ? ' on' : ''), title: it.data.url, onclick: () => open(it.path, it.data) },
+  h('div', { class: 'item' + (it.path === state.curPath ? ' on' : '') + (isBusy(it.path) ? ' working' : ''), title: it.data.url, onclick: () => open(it.path, it.data) },
     h('span', { class: 'm ' + it.data.method }, it.data.method),
     h('span', { class: 'name' }, it.data.name || it.path.split('/').pop(),
       showPath ? h('div', { class: 'path' }, it.path.split('/').slice(0, -1).join(' / ')) : null),
@@ -738,7 +752,7 @@ function renderNode(n, prefix) {
     const isOpen = state.openDirs.has(p);
     // folder row with open/closed icon, children render only when open
     return h('div', {},
-      h('div', { class: 'frow', onclick: () => { isOpen ? state.openDirs.delete(p) : state.openDirs.add(p); renderSide(); } },
+      h('div', { class: 'frow' + (isBusy(p) ? ' working' : ''), onclick: () => { isOpen ? state.openDirs.delete(p) : state.openDirs.add(p); renderSide(); } },
         icon(isOpen ? 'folderOpen' : 'folder'), h('span', { class: 'name' }, name),
         h('button', {
           class: 'kebab', title: 'Folder actions',
