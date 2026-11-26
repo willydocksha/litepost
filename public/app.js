@@ -345,6 +345,19 @@ const typeSelect = (obj, options) =>
 const saveHide = () => { try { localStorage.setItem('lp-reqhide', state.reqHide ? '1' : ''); } catch {} };
 try { state.reqHide = !!localStorage.getItem('lp-reqhide'); } catch {}
 
+// click on the dark backdrop dismisses a dialog (never the login screen)
+document.addEventListener('mousedown', (e) => {
+  const d = e.target;
+  if (!(d instanceof HTMLDialogElement) || !d.open || d.classList.contains('auth')) return;
+  const r = d.getBoundingClientRect();
+  const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  if (inside) return;
+  // same path as pressing Escape, so modals resolve their promise
+  const ev = new Event('cancel', { cancelable: true });
+  d.dispatchEvent(ev);
+  if (!ev.defaultPrevented) d.close();
+});
+
 // custom tooltips: replaces native title popups
 (function tips() {
   const tip = h('div', { id: 'tip' });
@@ -1642,7 +1655,7 @@ function init() {
   $('#env-edit').onclick = openEnvEditor;
   // import button inside the env dialog reuses the same file input
   $('#env-import').onclick = () => $('#file').click();
-  $('#env-cancel').onclick = () => $('#env-dialog').close();
+  $('#env-cancel').onclick = $('#env-x').onclick = () => $('#env-dialog').close();
   $('#env-save').onclick = saveEnv;
   $('#env-show').onchange = drawEnv;
   $('#env-add-var').onclick = () => {

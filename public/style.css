@@ -358,3 +358,5 @@ dialog.auth::backdrop { background: #0b1020; }
 .switch input:checked + .sw::after { transform: translateX(14px); background: #fff; }
 .switch input:checked ~ .sw-t { color: var(--text); }
 .switch input:focus-visible + .sw { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 2px; }
+
+.dlg-x { margin-left: 8px; padding: 5px; line-height: 0; }
