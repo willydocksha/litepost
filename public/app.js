@@ -77,6 +77,7 @@ const isDirty = (t) => t.saved !== snap(t.cur);
 const ICONS = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   wand: '<path d="m15 4 1 2.5L18.5 7.5 16 8.5 15 11l-1-2.5L11.5 7.5 14 6.5z"/><path d="m4 20 10-10"/><path d="M18 14l.6 1.4L20 16l-1.4.6L18 18l-.6-1.4L16 16l1.4-.6z"/>',
+  swap: '<path d="M7 7h13m0 0-3-3m3 3-3 3M17 17H4m0 0 3-3m-3 3 3 3"/>',
   sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
   folderPlus: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/>',
   folderOpen: '<path d="M3 8V6a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1"/><path d="M3.5 19.5 6 10h15.5L19 18.5a1.5 1.5 0 0 1-1.4 1H4.6a1 1 0 0 1-1.1-1z"/>',
@@ -1368,12 +1369,18 @@ async function renderSide() {
     e.preventDefault();
     grip.setPointerCapture(e.pointerId);
     document.body.classList.add('resizing');
-    grip.onpointermove = (m) => set(Math.min(Math.max(m.clientX, 220), Math.min(640, innerWidth - 360)));
+    grip.onpointermove = (m) => set(Math.min(Math.max(document.body.classList.contains('side-right') ? innerWidth - m.clientX : m.clientX, 220), Math.min(640, innerWidth - 360)));
     grip.onpointerup = () => {
       grip.onpointermove = grip.onpointerup = null;
       document.body.classList.remove('resizing');
       try { localStorage.setItem('lp.sidew', parseInt(document.body.style.getPropertyValue('--side-w')) || ''); } catch { /* ignore */ }
     };
+  };
+  // dock the sidebar on the left or right, remembered
+  try { document.body.classList.toggle('side-right', localStorage.getItem('lp.sideright') === '1'); } catch { /* storage blocked */ }
+  $('#side-flip').onclick = () => {
+    const right = document.body.classList.toggle('side-right');
+    try { localStorage.setItem('lp.sideright', right ? '1' : '0'); } catch { /* ignore */ }
   };
   grip.ondblclick = () => { set(0); try { localStorage.removeItem('lp.sidew'); } catch { /* ignore */ } };
 })();
