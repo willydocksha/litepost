@@ -2261,6 +2261,15 @@ function init() {
   $('#env-edit').onclick = openEnvEditor;
   // import button inside the env dialog reuses the same file input
   $('#env-import').onclick = () => $('#file').click();
+  // export the saved environments of this workspace, same file as the sidebar export
+  $('#env-export').onclick = async () => {
+    const env = await api('/api/env');
+    if (!Object.keys(env.envs).length) return toast('No environments to export yet');
+    const ws = state.wsList.find((w) => w.id === state.ws)?.name || 'workspace';
+    download(`${ws.replace(/[^\w.-]+/g, '-')}-environments-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify({ litepost: 1, workspace: ws, exportedAt: new Date().toISOString(), environments: env.envs }, null, 2));
+    toast('Exported saved environments. The file may contain tokens, keep it private');
+  };
   $('#env-cancel').onclick = $('#env-x').onclick = () => $('#env-dialog').close();
   $('#env-save').onclick = saveEnv;
   $('#env-show').onchange = drawEnv;
