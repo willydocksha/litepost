@@ -58,8 +58,11 @@ function convertBody(b, st) {
   if (ct === 'multipart/form-data') {
     out.type = 'multipart';
     out.form = (Array.isArray(b.body) ? b.body : []).map((x) => {
-      if (x.isFile) st.fileFields++;
-      return { on: x.active !== false, key: x.key || '', value: x.isFile ? '' : x.value || '' };
+      if (x.isFile) {
+        st.fileFields++;
+        return { on: x.active !== false, key: x.key || '', value: '', kind: 'file', fileName: '' };
+      }
+      return { on: x.active !== false, key: x.key || '', value: x.value || '' };
     });
     return out;
   }
@@ -240,7 +243,8 @@ function pmBody(b, headers, st) {
     (Array.isArray(arr) ? arr : []).map((x) => {
       if (x.type === 'file') {
         st.fileFields++;
-        return { on: x.disabled !== true, key: x.key || '', value: '' };
+        const src = Array.isArray(x.src) ? x.src[0] : x.src;
+        return { on: x.disabled !== true, key: x.key || '', value: '', kind: 'file', fileName: String(src || '').split(/[\\/]/).pop() };
       }
       return { on: x.disabled !== true, key: x.key || '', value: x.value == null ? '' : String(x.value) };
     });
@@ -372,7 +376,7 @@ function importInsomnia(data) {
       const f = (b.params || []).map((x) => {
         if (x.type === 'file') {
           c.summary.fileFields++;
-          return { on: x.disabled !== true, key: inso(x.name), value: '' };
+          return { on: x.disabled !== true, key: inso(x.name), value: '', kind: 'file', fileName: String(x.fileName || '').split(/[\\/]/).pop() };
         }
         return { on: x.disabled !== true, key: inso(x.name), value: inso(x.value) };
       });
