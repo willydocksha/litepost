@@ -466,3 +466,11 @@ body.hist-on main > .bar, body.hist-on #url-prev, body.hist-on main > .panel { d
 /* html response preview */
 #res-body.has-frame { display: flex; overflow: hidden; }
 .res-frame { flex: 1; width: 100%; min-height: 200px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+
+/* response header: tabs, status and actions on one row */
+.res-head { display: flex; align-items: center; border-bottom: 1px solid var(--line); min-width: 0; }
+.res-head .tabs { border-bottom: 0; flex: none; }
+.res-head #res-meta { flex: 1; min-width: 0; min-height: 0; padding: 0 12px 0 6px; gap: 12px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+.res-head #res-meta .grow { flex: 1; }
+.res-head #res-meta .chip { flex: none; }
+.res-head + #res-body { padding-top: 12px; }
