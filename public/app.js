@@ -56,6 +56,8 @@ const ICONS = {
   import: '<path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
   kebab: '<circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
+  'chevron-down': '<path d="m6 9 6 6 6-6"/>',
+  'chevron-up': '<path d="m18 15-6-6-6 6"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
   fill: '<path d="M4 12h11m0 0-4-4m4 4-4 4M20 5v14"/>',
@@ -338,6 +340,38 @@ const typeSelect = (obj, options) =>
   h('div', { class: 'field' }, h('label', { style: 'width:70px' }, 'Type'),
     dropdown({ options, value: obj.type, onchange: (v) => { obj.type = v; renderReq(); } }));
 
+// remember collapsed state
+const saveHide = () => { try { localStorage.setItem('lp-reqhide', state.reqHide ? '1' : ''); } catch {} };
+try { state.reqHide = !!localStorage.getItem('lp-reqhide'); } catch {}
+
+// custom tooltips: replaces native title popups
+(function tips() {
+  const tip = h('div', { id: 'tip' });
+  document.body.append(tip);
+  let timer, cur;
+  const hide = () => { clearTimeout(timer); tip.classList.remove('show'); cur = null; };
+  document.addEventListener('mouseover', (e) => {
+    const el = e.target.closest && e.target.closest('[title],[data-tip]');
+    if (!el || el === cur) return;
+    // move native title into data-tip so the browser stays quiet
+    if (el.hasAttribute('title')) { el.dataset.tip = el.getAttribute('title'); el.removeAttribute('title'); }
+    if (!el.dataset.tip) return;
+    hide(); cur = el;
+    timer = setTimeout(() => {
+      tip.textContent = el.dataset.tip;
+      const r = el.getBoundingClientRect();
+      tip.classList.add('show');
+      const w = tip.offsetWidth;
+      tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
+      const below = r.bottom + 8 + tip.offsetHeight < innerHeight;
+      tip.style.top = (below ? r.bottom + 8 : r.top - tip.offsetHeight - 8) + 'px';
+    }, 120);
+  });
+  document.addEventListener('mouseout', (e) => { if (cur && !cur.contains(e.relatedTarget)) hide(); });
+  document.addEventListener('mousedown', hide);
+  document.addEventListener('scroll', hide, true);
+})();
+
 // render request editor tabs
 function renderReq() {
   const r = state.cur;
@@ -347,10 +381,21 @@ function renderReq() {
   // tabs show how many rows are set
   const count = (t) => (t === 'params' || t === 'headers' ? r[t].filter((x) => x.on && x.key).length : 0);
   $('#req-tabs').replaceChildren(...tabs.map((t) =>
-    h('button', { class: t === state.reqTab ? 'on' : '', onclick: () => { state.reqTab = t; renderReq(); } }, t[0].toUpperCase() + t.slice(1),
+    h('button', { class: t === state.reqTab && !state.reqHide ? 'on' : '', onclick: () => {
+      // clicking the active tab toggles the panel, other tabs open it
+      state.reqHide = t === state.reqTab && !state.reqHide;
+      state.reqTab = t; saveHide(); renderReq();
+    } }, t[0].toUpperCase() + t.slice(1),
       count(t) ? h('span', { class: 'badge' }, String(count(t))) : null)));
+  // collapse / expand toggle at the end of the tab row
+  $('#req-tabs').append(h('span', { class: 'grow' }),
+    h('button', { class: 'tab-fold', title: state.reqHide ? 'Expand request details' : 'Collapse request details',
+      onclick: () => { state.reqHide = !state.reqHide; saveHide(); renderReq(); } },
+      icon(state.reqHide ? 'chevron-down' : 'chevron-up', 15)));
   const body = $('#req-body');
   body.replaceChildren();
+  body.hidden = !!state.reqHide;
+  if (state.reqHide) return;
   const inh = inherited();
   if (state.reqTab === 'params') body.append(kvEditor(r.params));
   if (state.reqTab === 'headers') {

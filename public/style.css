@@ -326,3 +326,11 @@ dialog.auth::backdrop { background: #0b1020; }
   .auth-side { display: none; }
   .auth-main { min-height: 100vh; }
 }
+
+/* custom tooltip */
+#tip { position: fixed; z-index: 9999; pointer-events: none; max-width: 280px; padding: 5px 9px; border-radius: 7px; background: #0b1020; color: #e8ecf5; font-size: 12px; font-weight: 500; line-height: 1.35; box-shadow: 0 6px 18px rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.1); opacity: 0; transform: translateY(2px); transition: opacity .1s, transform .1s; }
+#tip.show { opacity: 1; transform: none; }
+/* collapsible request panel */
+.tabs .grow { flex: 1; }
+.tabs button.tab-fold { padding: 8px; margin: 3px 0; border-radius: 7px; border-bottom: 0; }
+#req-body[hidden] { display: none; }
