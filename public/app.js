@@ -324,24 +324,50 @@ function paintUrl() {
   prev.replaceChildren();
   let last = 0;
   const missing = [];
-  let found = 0;
-  const resolved = [];
   for (const m of text.matchAll(VAR_G)) {
     const ok = m[2] in vars;
     hl.append(text.slice(last, m.index), h('span', { class: ok ? 'v-ok' : 'v-miss' }, m[0]));
-    resolved.push(text.slice(last, m.index), ok ? h('span', { class: 'v-ok' }, vars[m[2]] || '(empty)') : h('span', { class: 'v-miss' }, m[0]));
-    if (ok) found++; else missing.push(m[2]);
+    if (!ok) missing.push(m[2]);
     last = m.index + m[0].length;
   }
   hl.append(text.slice(last));
   syncUrl();
-  if (!found && !missing.length) return (prev.hidden = true);
-  resolved.push(text.slice(last));
+  // only speak up when something is wrong
+  if (!missing.length) return (prev.hidden = true);
   const note = !state.env.active ? 'No environment selected, pick one at the top right'
-    : missing.length ? `Not found in "${state.env.active}": ${[...new Set(missing)].join(', ')}` : `All variables found in "${state.env.active}"`;
-  prev.append(h('span', { class: 'pv-url' }, ...resolved), h('span', { class: 'pv-note ' + (missing.length ? 'bad' : 'good') }, note));
+    : `Not found in "${state.env.active}": ${[...new Set(missing)].join(', ')}`;
+  prev.append(h('span', { class: 'pv-note bad' }, note));
   prev.hidden = false;
 }
+
+// hovering a variable in the url shows its value
+(function urlHover() {
+  let ctx;
+  document.addEventListener('mousemove', (e) => {
+    const u = e.target;
+    if (u.id !== 'url') return;
+    const text = u.value;
+    if (!text.includes('{{') && !text.includes('<<')) return window.lpTip?.hide();
+    const cs = getComputedStyle(u);
+    ctx ||= document.createElement('canvas').getContext('2d');
+    ctx.font = `${cs.fontSize} ${cs.fontFamily}`;
+    // mouse x relative to the text start, then find the character under it
+    const x = e.clientX - u.getBoundingClientRect().left - parseFloat(cs.paddingLeft) - parseFloat(cs.borderLeftWidth) + u.scrollLeft;
+    let hit = null;
+    for (const m of text.matchAll(VAR_G)) {
+      const x0 = ctx.measureText(text.slice(0, m.index)).width;
+      const x1 = ctx.measureText(text.slice(0, m.index + m[0].length)).width;
+      if (x >= x0 && x <= x1) { hit = m; break; }
+    }
+    if (!hit) return window.lpTip?.hide();
+    const vars = state.env.envs[state.env.active] || {};
+    const k = hit[2];
+    const msg = k in vars ? `${k} = ${vars[k] === '' ? '(empty)' : vars[k]}` : state.env.active ? `${k} is not defined in "${state.env.active}"` : `${k}: no environment selected`;
+    const r = u.getBoundingClientRect();
+    window.lpTip.at(e.clientX + 8, r.bottom + 6, msg);
+  });
+  document.addEventListener('mouseout', (e) => { if (e.target.id === 'url') window.lpTip?.hide(); });
+})();
 
 // resolve auth and headers inherited from parent folders of the current request
 function inherited() {
@@ -553,6 +579,18 @@ document.addEventListener('mousedown', (e) => {
   document.body.append(tip);
   let timer, cur;
   const hide = () => { clearTimeout(timer); tip.classList.remove('show'); cur = null; };
+  // show a tip at a point, used for the variable values inside the url
+  window.lpTip = {
+    at(x, y, text) {
+      clearTimeout(timer);
+      tip.textContent = text;
+      tip.classList.add('show');
+      const w = tip.offsetWidth;
+      tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + 'px';
+      tip.style.top = y + 'px';
+    },
+    hide,
+  };
   document.addEventListener('mouseover', (e) => {
     const el = e.target.closest && e.target.closest('[title],[data-tip]');
     if (!el || el === cur) return;
