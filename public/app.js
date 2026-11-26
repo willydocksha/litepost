@@ -1868,8 +1868,8 @@ function insomniaExport(ws, items, folders, envs) {
   return { _type: 'export', __export_format: 4, __export_date: new Date().toISOString(), __export_source: 'litepost', resources: res };
 }
 
-// export menu: pick what to download for the current workspace
-function exportMenu(anchor) {
+// export dialog: pick what to download for the current workspace
+function exportMenu() {
   const ws = state.wsList.find((w) => w.id === state.ws)?.name || 'workspace';
   const stamp = new Date().toISOString().slice(0, 10);
   const slug = ws.replace(/[^\w.-]+/g, '-');
@@ -1899,15 +1899,35 @@ function exportMenu(anchor) {
     download(`${slug}-${what === 'all' ? 'backup' : what === 'col' ? 'collections' : 'environments'}-${stamp}.json`, JSON.stringify(out, null, 2));
     toast('Exported. The file may contain tokens, keep it private');
   };
-  popup(anchor, [
-    { header: 'Export this workspace' },
-    { label: 'Everything (collections + environments)', onpick: run('all') },
-    { label: 'Collections only', onpick: run('col') },
-    { label: 'Environments only', onpick: run('env') },
-    { header: 'For other tools' },
-    { label: 'Postman collection (v2.1)', onpick: run('postman') },
-    { label: 'Insomnia (v4, with environments)', onpick: run('insomnia') },
-  ], { align: 'right' });
+  // one modal for every export entry point, pick a format then confirm
+  const groups = [
+    ['This workspace', [
+      ['all', 'Everything', 'Collections and environments in one litepost file, good for backups'],
+      ['col', 'Collections only', 'All requests and folders, no environments'],
+      ['env', 'Environments only', 'Variables of every environment'],
+    ]],
+    ['For other tools', [
+      ['postman', 'Postman', 'Collection v2.1, environments are not included'],
+      ['insomnia', 'Insomnia', 'Export v4 with folders, requests and environments'],
+    ]],
+  ];
+  let pick = 'all';
+  const rows = [];
+  const body = h('div', { class: 'xp' }, groups.map(([title, opts]) => h('div', {},
+    h('div', { class: 'menu-h' }, title),
+    opts.map(([key, name, desc]) => {
+      const choose = () => { pick = key; rows.forEach(([k, el]) => el.classList.toggle('on', k === pick)); };
+      const b = h('div', { role: 'radio', tabindex: 0, class: 'xopt' + (key === pick ? ' on' : ''), onclick: choose, onkeydown: (e) => { if (e.key === ' ') { e.preventDefault(); choose(); } } },
+        h('span', { class: 'xdot' }), h('span', { class: 'xtxt' }, h('b', {}, name), h('small', {}, desc)));
+      b.ondblclick = () => document.querySelector('dialog.modal .row-end button:last-child')?.click();
+      rows.push([key, b]);
+      return b;
+    }))));
+  modal({
+    title: 'Export', content: body, cls: 'wide',
+    buttons: [{ label: 'Cancel', value: null, cancel: true }, { label: 'Export', value: 'go', cls: 'primary' }],
+    onOpen: (d) => d.querySelector('.row-end button:last-child').focus(),
+  }).then((v) => { if (v === 'go') run(pick)(); });
 }
 
 // ---------- accounts ----------
@@ -2301,7 +2321,7 @@ function init() {
 
   // import button and file picker
   $('#import').onclick = () => $('#file').click();
-  $('#export').onclick = (e) => exportMenu(e.currentTarget);
+  $('#export').onclick = (e) => exportMenu();
   $('#file').onchange = async (e) => {
     await importFiles([...e.target.files]);
     e.target.value = '';
@@ -2312,7 +2332,7 @@ function init() {
   // import button inside the env dialog reuses the same file input
   $('#env-import').onclick = () => $('#file').click();
   // same export popup as the sidebar
-  $('#env-export').onclick = (e) => exportMenu(e.currentTarget);
+  $('#env-export').onclick = (e) => exportMenu();
   $('#env-cancel').onclick = $('#env-x').onclick = () => $('#env-dialog').close();
   $('#env-save').onclick = saveEnv;
   $('#env-show').onchange = drawEnv;

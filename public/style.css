@@ -486,3 +486,14 @@ body.side-right { grid-template-columns: 1fr var(--side-w, 300px); }
 body.side-right #side { order: 2; border-right: 0; border-left: 1px solid var(--line); }
 body.side-right #side-grip { right: auto; left: -3px; }
 body.side-off.side-right { grid-template-columns: 1fr; }
+
+/* export modal */
+.xp { display: grid; gap: 6px; margin-top: 4px; }
+.xopt { display: flex; align-items: center; gap: 12px; padding: 9px 12px; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.xopt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.xopt:hover { background: var(--hover); }
+.xopt.on { border-color: var(--accent); background: var(--nav); }
+.xdot { flex: none; width: 15px; height: 15px; border-radius: 50%; border: 2px solid var(--line); box-sizing: border-box; }
+.xopt.on .xdot { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 38%, transparent 42%); }
+.xtxt { display: grid; gap: 1px; min-width: 0; }
+.xtxt small { color: var(--muted); font-size: 12px; }
