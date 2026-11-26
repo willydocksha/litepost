@@ -392,6 +392,11 @@ function renderReq() {
     h('button', { class: 'tab-fold', title: state.reqHide ? 'Expand request details' : 'Collapse request details',
       onclick: () => { state.reqHide = !state.reqHide; saveHide(); renderReq(); } },
       icon(state.reqHide ? 'chevron-down' : 'chevron-up', 15)));
+  // clicking empty space in the tab row also toggles the panel
+  $('#req-tabs').onclick = (e) => {
+    if (e.target !== $('#req-tabs') && !e.target.classList.contains('grow')) return;
+    state.reqHide = !state.reqHide; saveHide(); renderReq();
+  };
   const body = $('#req-body');
   body.replaceChildren();
   body.hidden = !!state.reqHide;
