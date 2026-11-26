@@ -1502,10 +1502,18 @@ async function switchWs(id) {
   $('#q').value = '';
   paintWs();
   applyRole();
-  state.env = await api('/api/env');
-  renderEnv();
   renderRes();
-  await loadTree();
+  renderSide();
+  const name = state.wsList.find((w) => w.id === id)?.name;
+  const bz = busy(name ? `Loading ${name}…` : 'Loading workspace…');
+  await bz.painted;
+  try {
+    state.env = await api('/api/env');
+    renderEnv();
+    await loadTree();
+  } finally {
+    bz.done();
+  }
 }
 
 // create, rename and delete workspaces
