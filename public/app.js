@@ -310,6 +310,27 @@ const sub = (s) => {
 // find unresolved variables left in a string
 const unresolved = (s) => [...String(s).matchAll(/(?:\{\{|<<)\s*([\w.-]+)\s*(?:\}\}|>>)/g)].map((m) => m[1]);
 
+// ---------- json body highlighting ----------
+const escHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// color keys, strings, numbers, comments and {{vars}} of a json-ish text, returns safe html
+function hlJson(text, vars) {
+  const wrapVars = (s) => escHtml(s).replace(/(\{\{|&lt;&lt;)\s*([\w.-]+)\s*(\}\}|&gt;&gt;)/g,
+    (m, o, k) => `<span class="${k in vars ? 'v-ok' : 'v-miss'}">${m}</span>`);
+  const re = /(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:\\.|[^"\\\n])*"?)(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|((?:\{\{|<<)\s*[\w.-]+\s*(?:\}\}|>>))/g;
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    out += escHtml(text.slice(last, m.index));
+    const [all, com, str, colon, kw, num, v] = m;
+    out += com ? `<span class="jc">${escHtml(com)}</span>`
+      : str ? `<span class="${colon ? 'jk' : 'js'}">${wrapVars(str)}</span>${colon || ''}`
+      : kw ? `<span class="jb">${all}</span>` : num ? `<span class="jn">${all}</span>` : wrapVars(v);
+    last = m.index + all.length;
+  }
+  return out + escHtml(text.slice(last));
+}
+
 // ---------- variable highlighting in the url ----------
 const VAR_G = /(\{\{|<<)\s*([\w.-]+)\s*(\}\}|>>)/g;
 const syncUrl = () => { $('#url-hl').scrollLeft = $('#url').scrollLeft; };
@@ -671,6 +692,7 @@ function renderReq() {
       const fmt = () => {
         if (!ta.value.trim()) return;
         ta.value = r.body.content = jsonFormat(ta.value);
+        ta.dispatchEvent(new Event('input'));
         toast('JSON formatted');
       };
       if (r.body.type === 'json') {
@@ -688,7 +710,22 @@ function renderReq() {
       };
       ta.addEventListener('input', paintNote);
       paintNote();
-      body.append(ta, note);
+      // json gets a color layer under a transparent textarea
+      if (r.body.type === 'json') {
+        const hl = h('pre', { class: 'body-hl', 'aria-hidden': 'true' });
+        const wrap = h('div', { class: 'bodywrap' }, hl, ta);
+        const paint = () => {
+          hl.innerHTML = hlJson(ta.value, state.env.envs[state.env.active] || {}) + '\n';
+          // keep text width equal to the textarea when its scrollbar shows
+          hl.style.paddingRight = 11 + ta.offsetWidth - ta.clientWidth - 2 + 'px';
+          hl.scrollTop = ta.scrollTop;
+        };
+        ta.addEventListener('input', paint);
+        ta.addEventListener('scroll', () => { hl.scrollTop = ta.scrollTop; });
+        new ResizeObserver(paint).observe(ta);
+        paint();
+        body.append(wrap, note);
+      } else body.append(ta, note);
     }
     if (r.body.type === 'form') body.append(kvEditor(r.body.form));
     if (r.body.type === 'multipart') body.append(mpEditor(r.body.form));
