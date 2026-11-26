@@ -253,7 +253,7 @@ async function api(req, res, url) {
   const m = req.method;
 
   // a public host without a database would expose everything, refuse
-  if (process.env.VERCEL && !TEAMS) throw httpError(503, 'Set DATABASE_URL to run litepost on a public host');
+  if (process.env.VERCEL && !TEAMS) throw httpError(503, 'Set DATABASE_URL to run Litepost on a public host');
 
   // session info and account routes
   if (pathname === '/api/session') {
@@ -440,7 +440,7 @@ if (require.main === module) {
     process.exit(1);
   }
   http.createServer(handler).listen(PORT, HOST, () => {
-    console.log(`litepost running at http://localhost:${PORT}`);
+    console.log(`Litepost running at http://localhost:${PORT}`);
     console.log(TEAMS ? 'storage: postgres (accounts and teams enabled)' : `storage: files in ${root} (single local user)`);
   });
 }

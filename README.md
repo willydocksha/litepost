@@ -1,4 +1,4 @@
-# litepost
+# Litepost
 
 A lightweight, local API client: a free alternative to Postman and Hoppscotch for people who do not want a heavy app or a paid workspace.
 
@@ -165,7 +165,7 @@ Click the import icon in the sidebar (collections and environments) or the **Imp
 
 Click the export icon in the sidebar (next to import). Exports always cover the current workspace:
 
-- **Everything**, **Collections only** or **Environments only**: litepost JSON. Importing the file again restores it, also into another workspace or instance
+- **Everything**, **Collections only** or **Environments only**: Litepost JSON. Importing the file again restores it, also into another workspace or instance
 - **Postman collection (v2.1)**: requests, folders, folder auth, params, headers, bodies and auth. `<<VAR>>` becomes `{{VAR}}`. Folder level headers have no equivalent in Postman and are not exported
 
 Exported files can contain tokens and passwords, keep them private.
@@ -181,7 +181,7 @@ Exported files can contain tokens and passwords, keep them private.
 
 - The server sends any request you ask it to. In file mode it is bound to localhost and has no login, so do not expose it
 - In database mode every `/api/*` route needs a signed in user, and every workspace route checks membership and role. Signup is closed except for invited emails
-- History stores the headers that were sent, including `Authorization` tokens, and environments store secrets in plain text in your database. Keep the database private and use a separate database project for litepost
+- History stores the headers that were sent, including `Authorization` tokens, and environments store secrets in plain text in your database. Keep the database private and use a separate database project for Litepost
 - Clear history from the History tab when needed
 
 ## Deploying
@@ -190,7 +190,7 @@ Serverless hosts such as Vercel have a read-only filesystem, so deploy in **data
 
 ### Deploy your own
 
-litepost is meant to be a private instance: one person or team, their own database. If you want to use it, deploy your own copy instead of using someone else's:
+Litepost is meant to be a private instance: one person or team, their own database. If you want to use it, deploy your own copy instead of using someone else's:
 
 1. Fork or clone this repo
 2. Create a free Supabase project and copy the *transaction pooler* connection string (port 6543)

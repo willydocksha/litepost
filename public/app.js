@@ -1918,7 +1918,7 @@ function exportMenu(folder = '') {
   // one modal for every export entry point, pick a format then confirm
   // step 1: format in one row, step 2 (litepost only): what to include
   const formats = [
-    ['litepost', 'litepost', 'Import it back here or share it with other litepost users'],
+    ['litepost', 'Litepost', 'Import it back here or share it with other Litepost users'],
     ['postman', 'Postman', 'Collection v2.1, environments not included'],
     ['insomnia', 'Insomnia', 'Export v4 with environments'],
   ];
@@ -2039,7 +2039,7 @@ function authScreen() {
             h('div', {}, '{ ', h('span', { class: 'k' }, '"id"'), ': 42, ', h('span', { class: 'k' }, '"name"'), ': ', h('span', { class: 's' }, '"Ada"'), ' }'))),
         h('div', { class: 'auth-chips' }, ...['Free and lightweight', 'Teams and workspaces', 'Postman, Insomnia, Hoppscotch import', 'MCP for AI assistants'].map((t) => h('span', {}, t))));
       // form panel
-      const title = info.firstUser ? 'Set up litepost' : signup ? 'Create your account' : 'Welcome back';
+      const title = info.firstUser ? 'Set up Litepost' : signup ? 'Create your account' : 'Welcome back';
       const sub = info.firstUser ? 'Create the owner account to get started.' : signup ? 'Use the email address you were invited with.' : 'Sign in to continue to your workspaces.';
       const main = h('div', { class: 'auth-main' },
         h('div', { class: 'auth-box' },
@@ -2058,9 +2058,9 @@ function authScreen() {
           // how to run your own copy instead of using this one
           h('details', { class: 'auth-own' },
             h('summary', {}, 'Want your own workspace? Run it on your own server'),
-            h('p', {}, 'This instance is private and its storage is not open to new users. litepost is free and self-hostable, so you can run your own copy with your own database:'),
+            h('p', {}, 'This instance is private and its storage is not open to new users. Litepost is free and self-hostable, so you can run your own copy with your own database:'),
             h('ol', {},
-              h('li', {}, 'Get the code: clone the litepost repository.'),
+              h('li', {}, 'Get the code: clone the Litepost repository.'),
               h('li', {}, 'Locally: run ', h('code', {}, 'npm start'), ' and open ', h('code', {}, 'localhost:4321'), '. No database or login needed, data stays in files.'),
               h('li', {}, 'On a server or Vercel: create a free Postgres database (for example Supabase), then set ', h('code', {}, 'DATABASE_URL'), ' and ', h('code', {}, 'OWNER_EMAIL'), '.'),
               h('li', {}, 'Open your own URL and sign up with that email. You become the owner and can invite your team.')),
