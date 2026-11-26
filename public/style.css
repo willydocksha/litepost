@@ -402,3 +402,8 @@ dialog.busy::backdrop { background: rgba(5,8,16,.55); backdrop-filter: blur(2px)
 body.side-off { grid-template-columns: 1fr; }
 body.side-off #side { display: none; }
 @media (max-width: 1100px) { .envlabel { display: none; } }
+
+/* sidebar toggle: hide button in the sidebar, show button in the top bar only while hidden */
+.topbar #side-toggle { display: none; }
+body.side-off .topbar #side-toggle { display: inline-flex; }
+.brand .ib { margin-left: auto; }

@@ -1958,13 +1958,14 @@ function init() {
   // hide or show the sidebar, remembered
   const setSide = (off) => {
     document.body.classList.toggle('side-off', off);
-    $('#side-toggle').title = (off ? 'Show sidebar' : 'Hide sidebar') + ' (Cmd/Ctrl+B)';
     try { localStorage.setItem('lp.sideoff', off ? '1' : ''); } catch { /* storage blocked */ }
   };
   try { setSide(!!localStorage.getItem('lp.sideoff')); } catch { /* storage blocked */ }
-  $('#side-toggle').onclick = () => setSide(!document.body.classList.contains('side-off'));
+  // hide button lives in the sidebar, show button appears in the top bar once it is hidden
+  $('#side-close').onclick = () => setSide(true);
+  $('#side-toggle').onclick = () => setSide(false);
   addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'b') { e.preventDefault(); $('#side-toggle').click(); }
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'b') { e.preventDefault(); setSide(!document.body.classList.contains('side-off')); }
   });
   $('#send').onclick = send;
   // typing anywhere updates dirty marks on the tabs
