@@ -829,26 +829,25 @@ function authScreen() {
     const dlg = h('dialog', { class: 'modal auth' });
     dlg.addEventListener('cancel', (e) => e.preventDefault());
     const draw = () => {
-      // fields with visible labels
+      // form fields and the error line
       const name = h('input', { class: 'modal-input', placeholder: 'Your name', autocomplete: 'name' });
       const email = h('input', { class: 'modal-input', type: 'email', placeholder: 'you@example.com', autocomplete: 'username' });
       const pass = h('input', { class: 'modal-input', type: 'password', placeholder: signup ? 'At least 8 characters' : 'Your password', autocomplete: signup ? 'new-password' : 'current-password' });
-      const eye = h('button', { type: 'button', class: 'show', onclick: () => { pass.type = pass.type === 'password' ? 'text' : 'password'; eye.textContent = pass.type === 'password' ? 'Show' : 'Hide'; } }, 'Show');
       const err = h('p', { class: 'form-err' }, authError);
       authError = '';
       const go = h('button', { class: 'primary auth-go' }, signup ? 'Create account' : 'Sign in');
       // social login buttons with provider icons, only for providers configured on the server
-      const ICONS = {
+      const LOGOS = {
         github: '<svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.5 7.5 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>',
         google: '<svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4.1 7.1-10.1 7.1-17.5z"/><path fill="#FBBC05" d="M10.5 28.7a14.5 14.5 0 0 1 0-9.4l-7.9-6.1a24 24 0 0 0 0 21.6l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.9 2.3-8.4 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>',
       };
       const social = (info.providers || []).length
-        ? h('div', { class: 'auth-form' },
-          ...info.providers.map((p) => {
+        ? h('div', {},
+          h('div', { class: 'auth-social' }, ...info.providers.map((p) => {
             const a = h('a', { class: 'oauth-btn', href: '/api/auth/oauth/' + p });
-            a.innerHTML = ICONS[p] + '<span>Continue with ' + (p === 'github' ? 'GitHub' : 'Google') + '</span>';
+            a.innerHTML = LOGOS[p] + '<span>' + (p === 'github' ? 'GitHub' : 'Google') + '</span>';
             return a;
-          }),
+          })),
           h('div', { class: 'or' }, 'or continue with email'))
         : null;
       // submit to the login or signup route
@@ -872,23 +871,56 @@ function authScreen() {
         }
       };
       go.onclick = submit;
-      // header, mode tabs, social buttons, email form and a short hint
-      const tab = (label, on) => h('button', { type: 'button', class: on ? 'on' : '', onclick: () => { if (!on) { signup = !signup; draw(); } } }, label);
-      dlg.replaceChildren(...[
-        h('div', { class: 'auth-head' },
-          h('img', { class: 'auth-logo', src: 'icon.png', alt: 'litepost' }),
-          h('div', { class: 'auth-title' }, info.firstUser ? 'Set up litepost' : signup ? 'Create your account' : 'Welcome back'),
-          h('p', { class: 'auth-sub' }, info.firstUser ? 'Create the owner account to get started' : 'A lightweight API client for your team')),
-        info.firstUser ? null : h('div', { class: 'auth-tabs' }, tab('Sign in', !signup), tab('Create account', signup)),
-        social,
-        h('div', { class: 'auth-form' },
-          signup ? h('label', {}, 'Name', name) : null,
-          h('label', {}, 'Email', email),
-          h('label', {}, 'Password', h('div', { class: 'pass-wrap' }, pass, eye)),
-          err, go),
-        h('p', { class: 'auth-note' }, info.firstUser
-          ? 'This account becomes the owner. Later accounts can only join by invitation.'
-          : signup ? 'Use the email address you were invited with.' : 'No account yet? Ask a workspace owner to invite your email, then create one.')].filter(Boolean));
+      // small helpers for inline svg icons
+      const icon = (cls, svg) => {
+        const s = h('span', { class: cls });
+        s.innerHTML = svg;
+        return s;
+      };
+      const I = {
+        mail: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
+        lock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+        user: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>',
+        eye: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>',
+        eyeOff: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 6.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 4.2-.9"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>',
+      };
+      const eye = h('button', { type: 'button', class: 'eye', title: 'Show or hide password' });
+      eye.innerHTML = I.eye;
+      eye.onclick = () => {
+        pass.type = pass.type === 'password' ? 'text' : 'password';
+        eye.innerHTML = pass.type === 'password' ? I.eye : I.eyeOff;
+      };
+      // brand panel: headline, a mini preview of the app and feature chips
+      const side = h('div', { class: 'auth-side' },
+        h('div', { class: 'auth-brand' }, h('img', { src: 'icon.png', alt: '' }), h('span', {}, 'lite', h('b', {}, 'post'))),
+        h('div', { class: 'auth-hero' },
+          h('h1', {}, 'Send requests,', h('br'), h('span', {}, 'share with your team.')),
+          h('p', {}, 'A lightweight API client with workspaces, environments and history. Free, fast, and yours to host.')),
+        h('div', { class: 'auth-mock' },
+          h('div', { class: 'mock-dots' }, h('i'), h('i'), h('i')),
+          h('div', { class: 'mock-bar' }, h('span', { class: 'm' }, 'GET'), h('span', { class: 'u' }, '{{baseUrl}}/users/42'), h('span', { class: 'go' }, 'Send')),
+          h('div', { class: 'mock-res' },
+            h('div', { class: 'mock-meta' }, h('span', { class: 'st' }, '200 OK'), '  ·  184 ms  ·  312 B'),
+            h('div', {}, '{ ', h('span', { class: 'k' }, '"id"'), ': 42, ', h('span', { class: 'k' }, '"name"'), ': ', h('span', { class: 's' }, '"Ada"'), ' }'))),
+        h('div', { class: 'auth-chips' }, ...['Free and lightweight', 'Teams and workspaces', 'Postman, Insomnia, Hoppscotch import', 'MCP for AI assistants'].map((t) => h('span', {}, t))));
+      // form panel
+      const title = info.firstUser ? 'Set up litepost' : signup ? 'Create your account' : 'Welcome back';
+      const sub = info.firstUser ? 'Create the owner account to get started.' : signup ? 'Use the email address you were invited with.' : 'Sign in to continue to your workspaces.';
+      const main = h('div', { class: 'auth-main' },
+        h('div', { class: 'auth-box' },
+          h('div', { class: 'auth-mbrand' }, h('img', { src: 'icon.png', alt: '' }), h('span', {}, 'lite', h('b', {}, 'post'))),
+          h('h2', {}, title),
+          h('p', { class: 'auth-sub' }, sub),
+          social,
+          h('div', { class: 'auth-form' },
+            signup ? h('label', {}, 'Name', h('div', { class: 'afield' }, icon('lead', I.user), name)) : null,
+            h('label', {}, 'Email', h('div', { class: 'afield' }, icon('lead', I.mail), email)),
+            h('label', {}, 'Password', h('div', { class: 'afield' }, icon('lead', I.lock), pass, eye)),
+            err, go),
+          info.firstUser ? null : h('p', { class: 'auth-switch' }, signup ? 'Already have an account?' : 'No account yet?',
+            h('button', { type: 'button', onclick: () => { signup = !signup; draw(); } }, signup ? 'Sign in' : 'Create account')),
+          h('p', { class: 'auth-foot' }, info.firstUser ? 'This account becomes the owner. Later accounts can only join by invitation.' : 'Access is by invitation only.')));
+      dlg.replaceChildren(side, main);
       dlg.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); }));
       setTimeout(() => (signup ? name : email).focus(), 0);
     };
