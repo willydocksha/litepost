@@ -992,8 +992,11 @@ async function saveEnv() {
 // full screen loading overlay, returns a function to update text and one to close
 function busy(text) {
   const label = h('div', { class: 'busy-t' }, text);
-  const el = h('div', { class: 'busy' }, h('div', { class: 'busy-box' }, h('div', { class: 'spin' }), label));
+  // a modal dialog so it sits above other open dialogs (top layer)
+  const el = h('dialog', { class: 'busy' }, h('div', { class: 'busy-box' }, h('div', { class: 'spin' }), label));
+  el.addEventListener('cancel', (e) => e.preventDefault());
   document.body.append(el);
+  el.showModal();
   // let the browser paint before heavy work starts
   const painted = new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
   return { painted, set: (t) => { label.textContent = t; }, done: () => el.remove() };
