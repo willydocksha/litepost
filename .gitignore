@@ -8,3 +8,4 @@ workspace/environments.json
 .env
 .env.*
 !.env.example
+.vercel
