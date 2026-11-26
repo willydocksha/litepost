@@ -161,6 +161,15 @@ Click the import icon in the sidebar (collections and environments) or the **Imp
 - Environments are merged into the current workspace. Importing again is safe: the same files are overwritten, nothing is duplicated
 - On Vercel the upload limit is about 4 MB per file
 
+## Export
+
+Click the export icon in the sidebar (next to import). Exports always cover the current workspace:
+
+- **Everything**, **Collections only** or **Environments only**: litepost JSON. Importing the file again restores it, also into another workspace or instance
+- **Postman collection (v2.1)**: requests, folders, folder auth, params, headers, bodies and auth. `<<VAR>>` becomes `{{VAR}}`. Folder level headers have no equivalent in Postman and are not exported
+
+Exported files can contain tokens and passwords, keep them private.
+
 ## Sharing with a team
 
 - **Database mode** (recommended): invite people to a workspace, everyone works on the same data

@@ -59,6 +59,13 @@ const ICONS = {
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
   fill: '<path d="M4 12h11m0 0-4-4m4 4-4 4M20 5v14"/>',
+  save: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>',
+  terminal: '<path d="m5 8 5 4-5 4M12 17h7"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6"/>',
+  edit: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  export: '<path d="M12 15V3m0 0L8 7m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
   send: '<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
@@ -71,6 +78,45 @@ const icon = (n, size) => h('span', { class: 'ico', innerHTML: svg(n, size) });
 // friendly empty state with icon, title and hint
 const emptyState = (ic, title, hint) =>
   h('div', { class: 'empty' }, h('div', { class: 'empty-ico' }, icon(ic, 26)), h('div', { class: 'empty-t' }, title), hint ? h('div', { class: 'empty-h' }, hint) : null);
+
+
+// ---------- button icons ----------
+
+// label to icon, applied to every button and menu row that does not have an icon yet
+const BTN_ICONS = [
+  [/^send$/i, 'send'], [/^save\b/i, 'save'], [/^curl$/i, 'terminal'], [/^manage envs$/i, 'env'],
+  [/^\+\s*(variable|environment)/i, 'plus'], [/^import\b/i, 'import'], [/^export\b/i, 'export'],
+  [/^(cancel|close)$/i, 'close'], [/^(delete|clear all|remove)\b/i, 'trash'],
+  [/^(create|add|invite|new workspace)\b/i, 'plus'], [/^(ok|yes|done|apply|rename)\b/i, 'check'],
+  [/^members/i, 'users'], [/^change password/i, 'key'], [/^sign out$/i, 'logout'],
+  [/^(everything|collections only|environments only|postman collection)/i, 'export'],
+];
+const NO_ICON = '.x, .kebab, .eye, .ib, .dd, .acct-btn, .side-tabs button, .tabs button, .ghost, .fill, .oauth-btn, .auth-switch button';
+function decorate(btn) {
+  if (btn.dataset.ic || btn.closest('dialog.auth') || btn.matches(NO_ICON) || btn.querySelector('svg')) return;
+  const isRow = btn.closest('.menu');
+  const lbl = isRow ? btn.querySelector('.lbl') : null;
+  const text = (lbl || btn).textContent.trim();
+  const hit = BTN_ICONS.find(([re]) => re.test(text));
+  if (!hit) return;
+  btn.dataset.ic = '1';
+  const ic = icon(hit[1], 15);
+  if (isRow) {
+    btn.classList.add('has-ico');
+    lbl?.before(ic);
+    return;
+  }
+  // drop a leading "+" because the plus icon replaces it
+  const t = [...btn.childNodes].find((n) => n.nodeType === 3);
+  if (t) t.textContent = t.textContent.replace(/^\s*\+\s*/, '');
+  btn.classList.add('with-ico');
+  btn.prepend(ic);
+}
+const decorateAll = (root) => root.querySelectorAll?.('button').forEach(decorate);
+// watch for dialogs, menus and re-rendered panels
+new MutationObserver((muts) => {
+  for (const m of muts) m.addedNodes.forEach((n) => { if (n.nodeType === 1) { if (n.tagName === 'BUTTON') decorate(n); decorateAll(n); } });
+}).observe(document.body, { childList: true, subtree: true });
 
 // ---------- shared ui: popup, dropdown, modal, toast ----------
 
@@ -838,6 +884,114 @@ async function importFiles(files) {
   await tell(msgs.join('\n'), 'Import done');
 }
 
+// ---------- export ----------
+
+// save text as a file in the browser
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = h('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// litepost uses <<VAR>> too, other tools only know {{VAR}}
+const toBraces = (s) => String(s ?? '').replace(/<<\s*([\w.-]+)\s*>>/g, '{{$1}}');
+
+// request to postman collection v2.1 item
+function pmItem(r) {
+  const d = r.data;
+  const rows = (arr) => (arr || []).filter((x) => x.key);
+  const query = rows(d.params).map((x) => ({ key: x.key, value: toBraces(x.value), ...(x.on ? {} : { disabled: true }) }));
+  const on = query.filter((q) => !q.disabled).map((q) => encodeURIComponent(q.key).replace(/%7B/g, '{').replace(/%7D/g, '}') + '=' + q.value);
+  const url = toBraces(d.url);
+  const item = {
+    name: d.name || r.path.split('/').pop(),
+    request: {
+      method: d.method || 'GET',
+      header: rows(d.headers).map((x) => ({ key: x.key, value: toBraces(x.value), ...(x.on ? {} : { disabled: true }) })),
+      url: { raw: url + (on.length ? '?' + on.join('&') : ''), ...(query.length ? { query } : {}) },
+    },
+  };
+  // body by type
+  const b = d.body || {};
+  if (b.type === 'json') item.request.body = { mode: 'raw', raw: toBraces(b.content), options: { raw: { language: 'json' } } };
+  else if (b.type === 'text') item.request.body = { mode: 'raw', raw: toBraces(b.content) };
+  else if (b.type === 'form') item.request.body = { mode: 'urlencoded', urlencoded: rows(b.form).map((x) => ({ key: x.key, value: toBraces(x.value), ...(x.on ? {} : { disabled: true }) })) };
+  else if (b.type === 'multipart') item.request.body = { mode: 'formdata', formdata: rows(b.form).map((x) => ({ key: x.key, value: toBraces(x.value), type: 'text', ...(x.on ? {} : { disabled: true }) })) };
+  // auth, inherit means nothing is written
+  const au = d.auth || {};
+  const kv = (o) => Object.entries(o).map(([key, value]) => ({ key, value: toBraces(value), type: 'string' }));
+  if (au.type === 'none') item.request.auth = { type: 'noauth' };
+  if (au.type === 'bearer') item.request.auth = { type: 'bearer', bearer: kv({ token: au.token }) };
+  if (au.type === 'basic') item.request.auth = { type: 'basic', basic: kv({ username: au.user, password: au.pass }) };
+  if (au.type === 'apikey') item.request.auth = { type: 'apikey', apikey: kv({ key: au.keyName, value: au.keyValue, in: au.addTo === 'QUERY_PARAMS' ? 'query' : 'header' }) };
+  if (d.description) item.request.description = d.description;
+  return item;
+}
+
+// all requests to a nested postman collection
+function postmanCollection(name, items, folders) {
+  const root = { info: { name, schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' }, item: [] };
+  const dirs = { '': root };
+  // get or create the folder node for a path
+  const dirFor = (parts) => {
+    let key = '';
+    let node = root;
+    for (const p of parts) {
+      key = key ? key + '/' + p : p;
+      if (!dirs[key]) {
+        const n = { name: p, item: [] };
+        const fm = folders[key];
+        // folder auth carries over, folder headers have no place in postman
+        if (fm?.auth?.type === 'bearer') n.auth = { type: 'bearer', bearer: [{ key: 'token', value: toBraces(fm.auth.token), type: 'string' }] };
+        if (fm?.auth?.type === 'basic') n.auth = { type: 'basic', basic: [{ key: 'username', value: toBraces(fm.auth.user), type: 'string' }, { key: 'password', value: toBraces(fm.auth.pass), type: 'string' }] };
+        node.item.push(n);
+        dirs[key] = n;
+      }
+      node = dirs[key];
+    }
+    return node;
+  };
+  for (const r of items) {
+    const parts = r.path.split('/');
+    dirFor(parts.slice(0, -1)).item.push(pmItem(r));
+  }
+  return root;
+}
+
+// export menu: pick what to download for the current workspace
+function exportMenu(anchor) {
+  const ws = state.wsList.find((w) => w.id === state.ws)?.name || 'workspace';
+  const stamp = new Date().toISOString().slice(0, 10);
+  const slug = ws.replace(/[^\w.-]+/g, '-');
+  const run = (what) => async () => {
+    // always export fresh data
+    const [items, folders, env] = await Promise.all([api('/api/tree'), api('/api/folders'), api('/api/env')]);
+    if (what === 'postman') {
+      if (!items.length) return toast('No saved requests to export');
+      download(`${slug}-postman-${stamp}.json`, JSON.stringify(postmanCollection(ws, items, folders), null, 2));
+      return toast('Postman collection exported. It may contain tokens, keep it private');
+    }
+    const out = { litepost: 1, workspace: ws, exportedAt: new Date().toISOString() };
+    if (what !== 'env') Object.assign(out, { collections: items, folders });
+    if (what !== 'col') out.environments = env.envs;
+    const empty = (what === 'col' && !items.length) || (what === 'env' && !Object.keys(env.envs).length) || (what === 'all' && !items.length && !Object.keys(env.envs).length);
+    if (empty) return toast('Nothing to export yet');
+    download(`${slug}-${what === 'all' ? 'backup' : what === 'col' ? 'collections' : 'environments'}-${stamp}.json`, JSON.stringify(out, null, 2));
+    toast('Exported. The file may contain tokens, keep it private');
+  };
+  popup(anchor, [
+    { header: 'Export this workspace' },
+    { label: 'Everything (collections + environments)', onpick: run('all') },
+    { label: 'Collections only', onpick: run('col') },
+    { label: 'Environments only', onpick: run('env') },
+    { header: 'For other tools' },
+    { label: 'Postman collection (v2.1)', onpick: run('postman') },
+  ], { align: 'right' });
+}
+
 // ---------- accounts ----------
 
 // sign in or create an account, resolves with the user
@@ -1105,9 +1259,6 @@ function wsMenu(anchor) {
     state.teams ? { label: 'Members…', onpick: membersDialog } : null,
     owner ? { label: 'Rename…', onpick: renameWorkspace } : null,
     owner ? { label: 'Delete…', danger: true, onpick: deleteWorkspace } : null,
-    state.teams ? { header: state.user?.email || 'Account' } : null,
-    state.teams ? { label: 'Change password…', onpick: changePassword } : null,
-    state.teams ? { label: 'Sign out', onpick: async () => { await post('/api/logout', {}); location.reload(); } } : null,
   ], { matchWidth: true });
 }
 
@@ -1123,8 +1274,7 @@ function renderAccount() {
     h('span', { class: 'avatar' }, (nm[0] || '?').toUpperCase()),
     h('span', { class: 'acct-t' }, h('b', {}, nm), h('small', {}, state.user.email)),
     icon('chevron', 15));
-  const out = h('button', { type: 'button', class: 'ib acct-out', title: 'Sign out', onclick: signOut }, icon('logout', 17));
-  slot.append(btn, out);
+  slot.append(btn);
 }
 async function signOut() {
   await post('/api/logout', {});
@@ -1164,10 +1314,12 @@ function init() {
 
   // toolbar icons and collapse all
   document.querySelectorAll('[data-i]').forEach((el) => (el.innerHTML = svg(el.dataset.i)));
+  decorateAll(document);
   $('#collapse').onclick = () => { state.openDirs.clear(); renderSide(); };
 
   // import button and file picker
   $('#import').onclick = () => $('#file').click();
+  $('#export').onclick = (e) => exportMenu(e.currentTarget);
   $('#file').onchange = async (e) => {
     await importFiles([...e.target.files]);
     e.target.value = '';

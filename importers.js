@@ -441,9 +441,33 @@ function importInsomnia(data) {
 }
 
 // detect the export type and convert it, the caller stores the result
+// litepost's own export (backup) format
+function importLitepost(d) {
+  const requests = (d.collections || []).filter((r) => r && r.path && r.data).map((r) => ({ path: r.path, data: r.data }));
+  const folders = Object.entries(d.folders || {}).map(([path, meta]) => ({ path, meta }));
+  const envs = {};
+  let vars = 0;
+  for (const [n, m] of Object.entries(d.environments || {})) {
+    envs[n] = Object.fromEntries(Object.entries(m || {}).map(([k, v]) => [k, v == null ? '' : String(v)]));
+    vars += Object.keys(envs[n]).length;
+  }
+  const names = Object.keys(envs).length;
+  // environments only file
+  if (!requests.length && !folders.length) return { summary: { kind: 'environments', envs: names, vars }, envs };
+  const summary = { kind: 'collections', folders: folders.length, requests: requests.length, unsupportedAuth: 0, fileFields: 0 };
+  const out = { summary, requests, folders };
+  if (names) {
+    out.envs = envs;
+    summary.envs = names;
+    summary.vars = vars;
+  }
+  return out;
+}
+
 function importData(data) {
   // single object formats first: insomnia, postman collection, postman environment
   if (data && !Array.isArray(data) && typeof data === 'object') {
+    if (data.litepost === 1) return importLitepost(data);
     if (data._type === 'export' && Array.isArray(data.resources)) return importInsomnia(data);
     if (data.info && Array.isArray(data.item)) return importPostmanCollection(data);
     if (Array.isArray(data.values) && !Array.isArray(data.variables)) return importPostmanEnv(data);
