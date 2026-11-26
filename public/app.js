@@ -1916,29 +1916,33 @@ function exportMenu(folder = '') {
     toast('Exported. The file may contain tokens, keep it private');
   };
   // one modal for every export entry point, pick a format then confirm
-  const groups = [
-    ['litepost format, import it back here or share it with another litepost user', [
-      ['all', 'Everything', folder ? 'This folder and all environments' : 'Requests, folders and environments'],
-      ['col', 'Collections only', folder ? 'This folder, no environments' : 'Requests and folders, no environments'],
-      ['env', 'Environments only', 'Variables of every environment'],
-    ]],
-    ['For other tools', [
-      ['postman', 'Postman', 'Collection v2.1, environments not included'],
-      ['insomnia', 'Insomnia', 'Export v4 with environments'],
-    ]],
+  // step 1: format in one row, step 2 (litepost only): what to include
+  const formats = [
+    ['litepost', 'litepost', 'Import it back here or share it with other litepost users'],
+    ['postman', 'Postman', 'Collection v2.1, environments not included'],
+    ['insomnia', 'Insomnia', 'Export v4 with environments'],
   ];
-  // radio buttons, one format at a time
+  const parts = [
+    ['all', 'Everything', folder ? 'This folder and all environments' : 'Requests, folders and environments'],
+    ['col', 'Collections only', folder ? 'This folder, no environments' : 'Requests and folders, no environments'],
+    ['env', 'Environments only', 'Variables of every environment'],
+  ];
+  let fmt = 'litepost';
   let pick = 'all';
-  const body = h('div', { class: 'xp' }, groups.map(([title, opts]) => h('div', {},
-    h('div', { class: 'menu-h' }, title),
-    h('div', { class: 'xrow' }, opts.map(([key, name, desc]) => h('label', { class: 'xopt' },
-      h('input', { type: 'radio', name: 'xfmt', checked: key === pick, onchange: () => { pick = key; } }),
-      h('span', { class: 'xtxt' }, h('b', {}, name), h('small', {}, desc))))))),
-  h('p', { class: 'note' }, 'The file may contain tokens and secrets. Check it before you share it.'));
+  const radio = (name, [key, label, desc], on, set) => h('label', { class: 'xopt' },
+    h('input', { type: 'radio', name, checked: on, onchange: () => set(key) }),
+    h('span', { class: 'xtxt' }, h('b', {}, label), h('small', {}, desc)));
+  const incl = h('div', {}, h('div', { class: 'menu-h' }, 'Include'),
+    h('div', { class: 'xrow' }, parts.map((o) => radio('xpart', o, o[0] === pick, (k) => { pick = k; }))));
+  const body = h('div', { class: 'xp' },
+    h('div', {}, h('div', { class: 'menu-h' }, 'Format'),
+      h('div', { class: 'xrow' }, formats.map((o) => radio('xfmt', o, o[0] === fmt, (k) => { fmt = k; incl.hidden = k !== 'litepost'; })))),
+    incl,
+    h('p', { class: 'note' }, 'The file may contain tokens and secrets. Check it before you share it.'));
   modal({
     title: folder ? `Export folder “${ws}”` : 'Export', content: body, cls: 'wide xport',
     buttons: [{ label: 'Cancel', value: null, cancel: true }, { label: 'Export', value: 'go', cls: 'primary' }],
-  }).then((v) => { if (v === 'go') runAll([pick]); });
+  }).then((v) => { if (v === 'go') runAll([fmt === 'litepost' ? pick : fmt]); });
 }
 
 // ---------- accounts ----------
