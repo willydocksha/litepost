@@ -74,7 +74,7 @@ button.ghost:hover { color: var(--text); background: var(--hover); }
 .ico { display: inline-flex; flex: none; color: var(--muted); }
 .frow .ico { color: color-mix(in srgb, var(--accent) 70%, var(--muted)); }
 .kebab { border: 0; background: none; box-shadow: none; padding: 4px; color: var(--muted); opacity: 0; line-height: 0; }
-.item:hover .kebab, .hrow:hover .kebab, .kebab:hover, .kebab.open { opacity: 1; }
+.item:hover .kebab, .frow:hover .kebab, .hrow:hover .kebab, .kebab:hover, .kebab.open { opacity: 1; }
 .m { font-size: 10.5px; font-weight: 800; min-width: 44px; letter-spacing: .3px; }
 .indent { margin-left: 14px; padding-left: 4px; border-left: 1px solid var(--line); }
 .item .path { color: var(--muted); font-size: 11px; }
