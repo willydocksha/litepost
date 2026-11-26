@@ -121,7 +121,7 @@ const BTN_ICONS = [
   [/^(cancel|close)$/i, 'close'], [/^(delete|clear all|remove)\b/i, 'trash'],
   [/^(create|add|invite|new workspace)\b/i, 'plus'], [/^(ok|yes|done|apply|rename)\b/i, 'check'],
   [/^members/i, 'users'], [/^change password/i, 'key'], [/^sign out$/i, 'logout'],
-  [/^(everything|collections only|environments only|postman collection)/i, 'export'],
+  [/^(everything|collections only|environments only|postman collection|insomnia)/i, 'export'],
 ];
 const NO_ICON = '.x, .kebab, .eye, .ib, .dd, .acct-btn, .side-tabs button, .tabs button, .ghost, .fill, .oauth-btn, .auth-switch button';
 function decorate(btn) {
@@ -1824,6 +1824,50 @@ function postmanCollection(name, items, folders) {
   return root;
 }
 
+// litepost data to an insomnia v4 export, variables become {{ _.name }}
+function insomniaExport(ws, items, folders, envs) {
+  const iv = (s) => toBraces(s).replace(/\{\{\s*([\w.-]+)\s*\}\}/g, '{{ _.$1 }}');
+  const res = [{ _id: 'wrk_1', _type: 'workspace', parentId: null, name: ws, scope: 'collection' }];
+  const dirs = {};
+  let n = 0;
+  // folder id for a path, creating parents first
+  const dirId = (parts) => {
+    let key = '';
+    let parent = 'wrk_1';
+    for (const p of parts) {
+      key = key ? key + '/' + p : p;
+      if (!dirs[key]) {
+        dirs[key] = 'fld_' + ++n;
+        res.push({ _id: dirs[key], _type: 'request_group', parentId: parent, name: p });
+      }
+      parent = dirs[key];
+    }
+    return parent;
+  };
+  const pairs = (arr) => (arr || []).filter((x) => x.key).map((x) => ({ name: x.key, value: iv(x.value), ...(x.on ? {} : { disabled: true }) }));
+  for (const r of items) {
+    const d = r.data;
+    const b = d.body || {};
+    const au = d.auth || {};
+    const q = { _id: 'req_' + ++n, _type: 'request', parentId: dirId(r.path.split('/').slice(0, -1)), name: d.name || r.path.split('/').pop(), method: d.method || 'GET', url: iv(d.url), headers: pairs(d.headers), parameters: pairs(d.params) };
+    if (d.description) q.description = d.description;
+    if (b.type === 'json') q.body = { mimeType: 'application/json', text: iv(b.content) };
+    else if (b.type === 'text') q.body = { mimeType: 'text/plain', text: iv(b.content) };
+    else if (b.type === 'form') q.body = { mimeType: 'application/x-www-form-urlencoded', params: pairs(b.form) };
+    else if (b.type === 'multipart') q.body = { mimeType: 'multipart/form-data', params: (b.form || []).filter((x) => x.key).map((x) => ({ name: x.key, ...(x.kind === 'file' ? { type: 'file', fileName: x.fileName || '' } : { value: iv(x.value) }), ...(x.on ? {} : { disabled: true }) })) };
+    if (au.type === 'bearer') q.authentication = { type: 'bearer', token: iv(au.token) };
+    if (au.type === 'basic') q.authentication = { type: 'basic', username: iv(au.user), password: iv(au.pass) };
+    if (au.type === 'apikey') q.authentication = { type: 'apikey', key: iv(au.keyName), value: iv(au.keyValue), addTo: au.addTo === 'QUERY_PARAMS' ? 'queryParams' : 'header' };
+    res.push(q);
+  }
+  // environments hang under a base environment
+  if (envs && Object.keys(envs).length) {
+    res.push({ _id: 'env_base', _type: 'environment', parentId: 'wrk_1', name: 'Base Environment', data: {} });
+    Object.entries(envs).forEach(([name, vars], i) => res.push({ _id: 'env_' + (i + 1), _type: 'environment', parentId: 'env_base', name, data: vars }));
+  }
+  return { _type: 'export', __export_format: 4, __export_date: new Date().toISOString(), __export_source: 'litepost', resources: res };
+}
+
 // export menu: pick what to download for the current workspace
 function exportMenu(anchor) {
   const ws = state.wsList.find((w) => w.id === state.ws)?.name || 'workspace';
@@ -1842,6 +1886,11 @@ function exportMenu(anchor) {
       download(`${slug}-postman-${stamp}.json`, JSON.stringify(postmanCollection(ws, items, folders), null, 2));
       return toast('Postman collection exported. It may contain tokens, keep it private');
     }
+    if (what === 'insomnia') {
+      if (!items.length && !Object.keys(env.envs).length) return toast('Nothing to export yet');
+      download(`${slug}-insomnia-${stamp}.json`, JSON.stringify(insomniaExport(ws, items, folders, env.envs), null, 2));
+      return toast('Insomnia export done. It may contain tokens, keep it private');
+    }
     const out = { litepost: 1, workspace: ws, exportedAt: new Date().toISOString() };
     if (what !== 'env') Object.assign(out, { collections: items, folders });
     if (what !== 'col') out.environments = env.envs;
@@ -1857,6 +1906,7 @@ function exportMenu(anchor) {
     { label: 'Environments only', onpick: run('env') },
     { header: 'For other tools' },
     { label: 'Postman collection (v2.1)', onpick: run('postman') },
+    { label: 'Insomnia (v4, with environments)', onpick: run('insomnia') },
   ], { align: 'right' });
 }
 
@@ -2261,15 +2311,8 @@ function init() {
   $('#env-edit').onclick = openEnvEditor;
   // import button inside the env dialog reuses the same file input
   $('#env-import').onclick = () => $('#file').click();
-  // export the saved environments of this workspace, same file as the sidebar export
-  $('#env-export').onclick = async () => {
-    const env = await api('/api/env');
-    if (!Object.keys(env.envs).length) return toast('No environments to export yet');
-    const ws = state.wsList.find((w) => w.id === state.ws)?.name || 'workspace';
-    download(`${ws.replace(/[^\w.-]+/g, '-')}-environments-${new Date().toISOString().slice(0, 10)}.json`,
-      JSON.stringify({ litepost: 1, workspace: ws, exportedAt: new Date().toISOString(), environments: env.envs }, null, 2));
-    toast('Exported saved environments. The file may contain tokens, keep it private');
-  };
+  // same export popup as the sidebar
+  $('#env-export').onclick = (e) => exportMenu(e.currentTarget);
   $('#env-cancel').onclick = $('#env-x').onclick = () => $('#env-dialog').close();
   $('#env-save').onclick = saveEnv;
   $('#env-show').onchange = drawEnv;
