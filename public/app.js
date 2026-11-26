@@ -1873,10 +1873,16 @@ function exportMenu() {
   const ws = state.wsList.find((w) => w.id === state.ws)?.name || 'workspace';
   const stamp = new Date().toISOString().slice(0, 10);
   const slug = ws.replace(/[^\w.-]+/g, '-');
-  const run = (what) => async () => {
+  // run each picked export one after another under one loading overlay
+  const runAll = async (list) => {
     const bz = busy('Preparing export…');
     await bz.painted;
-    try { await doExport(what); } finally { bz.done(); }
+    try {
+      for (const [i, what] of list.entries()) {
+        if (i) await new Promise((r) => setTimeout(r, 350));
+        await doExport(what);
+      }
+    } finally { bz.done(); }
   };
   const doExport = async (what) => {
     // always export fresh data
@@ -1902,7 +1908,7 @@ function exportMenu() {
   // one modal for every export entry point, pick a format then confirm
   const groups = [
     ['This workspace', [
-      ['all', 'Everything', 'Collections and environments in one litepost file, good for backups'],
+      ['all', 'Everything', 'Requests and environments, good for backups'],
       ['col', 'Collections only', 'All requests and folders, no environments'],
       ['env', 'Environments only', 'Variables of every environment'],
     ]],
@@ -1911,23 +1917,20 @@ function exportMenu() {
       ['insomnia', 'Insomnia', 'Export v4 with folders, requests and environments'],
     ]],
   ];
-  let pick = 'all';
-  const rows = [];
+  // checkboxes, several formats can be picked at once
+  const picked = new Set(['all']);
+  let okBtn;
+  const sync = () => { if (okBtn) okBtn.disabled = !picked.size; };
   const body = h('div', { class: 'xp' }, groups.map(([title, opts]) => h('div', {},
     h('div', { class: 'menu-h' }, title),
-    opts.map(([key, name, desc]) => {
-      const choose = () => { pick = key; rows.forEach(([k, el]) => el.classList.toggle('on', k === pick)); };
-      const b = h('div', { role: 'radio', tabindex: 0, class: 'xopt' + (key === pick ? ' on' : ''), onclick: choose, onkeydown: (e) => { if (e.key === ' ') { e.preventDefault(); choose(); } } },
-        h('span', { class: 'xdot' }), h('span', { class: 'xtxt' }, h('b', {}, name), h('small', {}, desc)));
-      b.ondblclick = () => document.querySelector('dialog.modal .row-end button:last-child')?.click();
-      rows.push([key, b]);
-      return b;
-    }))));
+    h('div', { class: 'xrow' }, opts.map(([key, name, desc]) => h('label', { class: 'xopt' },
+      h('input', { type: 'checkbox', checked: picked.has(key), onchange: (e) => { e.target.checked ? picked.add(key) : picked.delete(key); sync(); } }),
+      h('span', { class: 'xtxt' }, h('b', {}, name), h('small', {}, desc))))))));
   modal({
-    title: 'Export', content: body, cls: 'wide',
+    title: 'Export', content: body, cls: 'wide xport',
     buttons: [{ label: 'Cancel', value: null, cancel: true }, { label: 'Export', value: 'go', cls: 'primary' }],
-    onOpen: (d) => d.querySelector('.row-end button:last-child').focus(),
-  }).then((v) => { if (v === 'go') run(pick)(); });
+    onOpen: (d) => { okBtn = d.querySelector('.row-end button:last-child'); sync(); },
+  }).then((v) => { if (v === 'go' && picked.size) runAll([...picked]); });
 }
 
 // ---------- accounts ----------
