@@ -701,6 +701,23 @@ function renderReq() {
           h('button', { class: 'fmt', title: 'Format JSON (Cmd/Ctrl+Shift+F)', onclick: fmt }, icon('wand', 15), 'Format'));
         ta.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); fmt(); } });
       }
+      // tab types a tab instead of moving focus, shift+tab removes one, multi line selections indent
+      ta.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return;
+        e.preventDefault();
+        const { selectionStart: a, selectionEnd: b, value: v } = ta;
+        const multi = v.slice(a, b).includes('\n');
+        if (!multi && !e.shiftKey) return void document.execCommand('insertText', false, '\t');
+        // work on the whole lines touched by the selection
+        const from = v.lastIndexOf('\n', a - 1) + 1;
+        let to = v.indexOf('\n', b);
+        if (to < 0) to = v.length;
+        const lines = v.slice(from, to).split('\n');
+        const out = lines.map((l) => (e.shiftKey ? l.replace(/^(\t| {1,4})/, '') : '\t' + l)).join('\n');
+        ta.setSelectionRange(from, to);
+        document.execCommand('insertText', false, out);
+        ta.setSelectionRange(from, from + out.length);
+      });
       // variables used in the body and whether the environment has them
       const note = h('div', { class: 'var-note' });
       const paintNote = () => {
