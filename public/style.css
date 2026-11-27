@@ -511,3 +511,14 @@ input[type=radio]:checked::after { content: ""; width: 8px; height: 8px; border-
 
 .xp > .off { opacity: .45; pointer-events: none; }
 .xp .note:empty { display: none; }
+
+/* multi select and drag to move */
+.item.sel, .frow.sel { background: var(--sel); }
+.item.on.sel { background: var(--sel); }
+.frow.drop, #side-body.drop { background: var(--sel); box-shadow: inset 0 0 0 1.5px var(--accent); }
+#side-body.drop { border-radius: 8px; }
+body.dragging .item, body.dragging .frow { cursor: grabbing; }
+.selbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; margin-bottom: 4px; padding: 6px 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); font-size: 12px; box-shadow: var(--shadow); }
+.selbar .grow { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selbar button { padding: 3px 10px; }
+.item[draggable], .frow[draggable] { -webkit-user-select: none; user-select: none; }

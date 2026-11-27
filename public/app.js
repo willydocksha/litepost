@@ -1142,9 +1142,146 @@ async function working(paths, fn) {
   try { return await fn(); } finally { paths.forEach((p) => state.working.delete(p)); renderSide(); }
 }
 
+// ---------- multi select and drag to move ----------
+// keys look like "r:path" for requests and "d:path" for folders
+state.sel = new Set();
+let selAnchor = null;
+const isSel = (k) => state.sel.has(k);
+
+// ctrl/cmd click toggles one row, shift click selects a range of visible rows
+function pick(e, k) {
+  const rows = [...document.querySelectorAll('#side-body [data-k]')].map((r) => r.dataset.k);
+  if (e.shiftKey && selAnchor && rows.includes(selAnchor)) {
+    const [a, b] = [rows.indexOf(selAnchor), rows.indexOf(k)].sort((x, y) => x - y);
+    rows.slice(a, b + 1).forEach((r) => state.sel.add(r));
+  } else {
+    isSel(k) ? state.sel.delete(k) : state.sel.add(k);
+    selAnchor = k;
+  }
+  renderSide();
+}
+const clearSel = () => { state.sel.clear(); selAnchor = null; renderSide(); };
+
+// what a drag carries: the whole selection when the row is part of it
+let dragKeys = [];
+function rowDrag(k) {
+  return {
+    draggable: 'true', 'data-k': k,
+    ondragstart: (e) => {
+      dragKeys = isSel(k) ? [...state.sel] : [k];
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', dragKeys.length + ' item' + (dragKeys.length > 1 ? 's' : ''));
+      document.body.classList.add('dragging');
+    },
+    ondragend: () => { dragKeys = []; document.body.classList.remove('dragging'); document.querySelectorAll('.drop').forEach((x) => x.classList.remove('drop')); },
+  };
+}
+
+// move requests and folders into a folder ('' is the top level)
+async function moveTo(keys, target) {
+  const dirs = keys.filter((k) => k[0] === 'd').map((k) => k.slice(2));
+  // a folder inside another moved folder travels with it
+  const top = dirs.filter((d) => !dirs.some((o) => o !== d && d.startsWith(o + '/')));
+  const reqs = keys.filter((k) => k[0] === 'r').map((k) => k.slice(2)).filter((r) => !top.some((d) => r.startsWith(d + '/')));
+  const base = (x) => x.split('/').pop();
+  const join = (n) => (target ? target + '/' : '') + n;
+  // skip no-ops and moves of a folder into itself
+  const dd = top.filter((d) => join(base(d)) !== d && target !== d && !target.startsWith(d + '/'));
+  const rr = reqs.filter((r) => join(base(r)) !== r);
+  if (!dd.length && !rr.length) return;
+  const bz = busy(`Moving ${dd.length + rr.length} item${dd.length + rr.length > 1 ? 's' : ''}…`);
+  await bz.painted;
+  const fails = [];
+  try {
+    for (const d of dd) {
+      const to = join(base(d));
+      const r = await api('/api/folder', { method: 'POST', body: JSON.stringify({ action: 'rename', path: d, to }) });
+      if (r.error) { fails.push(base(d) + ': ' + r.error); continue; }
+      state.openDirs = new Set([...state.openDirs].map((o) => (o === d || o.startsWith(d + '/') ? to + o.slice(d.length) : o)));
+      state.tabs.forEach((t) => { if (t.curPath && t.curPath.startsWith(d + '/')) t.curPath = to + t.curPath.slice(d.length); });
+    }
+    const taken = new Set(state.items.map((i) => i.path));
+    for (const rp of rr) {
+      const it = state.items.find((i) => i.path === rp);
+      const np = join(base(rp));
+      if (!it) continue;
+      if (taken.has(np)) { fails.push(base(rp) + ': a request with the same name already exists there'); continue; }
+      const r = await put('/api/request', { path: np, data: it.data });
+      if (r.error) { fails.push(base(rp) + ': ' + r.error); continue; }
+      await api('/api/request?path=' + encodeURIComponent(rp), { method: 'DELETE' });
+      state.tabs.forEach((t) => { if (t.curPath === rp) t.curPath = r.path; });
+    }
+  } finally { bz.done(); }
+  if (target) state.openDirs.add(target);
+  state.sel.clear();
+  await loadTree();
+  renderTabs();
+  if (fails.length) tell(fails.join('\n'), 'Some items were not moved');
+}
+
+// drop target behaviour for a folder row or the empty area (target '')
+function dropTarget(el, target) {
+  let t = 0;
+  el.addEventListener('dragover', (e) => {
+    if (!dragKeys.length) return;
+    // a folder cannot go into itself
+    if (dragKeys.some((k) => k[0] === 'd' && (target === k.slice(2) || target.startsWith(k.slice(2) + '/')))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    document.querySelectorAll('.drop').forEach((x) => x !== el && x.classList.remove('drop'));
+    el.classList.add('drop');
+    // hovering a closed folder opens it so deeper targets can be reached
+    if (target && !t && !state.openDirs.has(target)) t = setTimeout(() => { state.openDirs.add(target); renderSide(); }, 700);
+  });
+  el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) { el.classList.remove('drop'); clearTimeout(t); t = 0; } });
+  el.addEventListener('drop', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    clearTimeout(t);
+    el.classList.remove('drop');
+    const keys = dragKeys;
+    dragKeys = [];
+    document.body.classList.remove('dragging');
+    moveTo(keys, target);
+  });
+}
+
+// scroll the list while dragging near its top or bottom edge
+(function dragScroll() {
+  const box = $('#side-body');
+  let speed = 0;
+  let raf = 0;
+  const tick = () => { box.scrollTop += speed; raf = speed ? requestAnimationFrame(tick) : 0; };
+  box.addEventListener('dragover', (e) => {
+    const r = box.getBoundingClientRect();
+    const edge = 48;
+    speed = e.clientY < r.top + edge ? -Math.ceil((r.top + edge - e.clientY) / 4) : e.clientY > r.bottom - edge ? Math.ceil((e.clientY - (r.bottom - edge)) / 4) : 0;
+    if (speed && !raf) raf = requestAnimationFrame(tick);
+  });
+  const stop = () => { speed = 0; };
+  box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) stop(); });
+  box.addEventListener('drop', stop);
+  document.addEventListener('dragend', stop);
+  // the empty area is the top level
+  dropTarget(box, '');
+})();
+
+// bar above the list while rows are selected
+const selBar = () => (state.sel.size
+  ? h('div', { class: 'selbar' }, h('b', {}, state.sel.size + ' selected'), h('span', { class: 'grow' }, 'Drag to a folder to move'),
+    h('button', { class: 'ghost', onclick: clearSel }, 'Clear'))
+  : null);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.sel.size && !document.querySelector('dialog[open]')) clearSel(); });
+
 // one clickable request row in the sidebar
-const reqRow = (it, showPath) =>
-  h('div', { class: 'item' + (it.path === state.curPath ? ' on' : '') + (isBusy(it.path) ? ' working' : ''), title: it.data.url, onclick: () => open(it.path, it.data) },
+const reqRow = (it, showPath) => {
+  const k = 'r:' + it.path;
+  return h('div', {
+    class: 'item' + (it.path === state.curPath ? ' on' : '') + (isSel(k) ? ' sel' : '') + (isBusy(it.path) ? ' working' : ''), title: it.data.url,
+    ...(showPath ? {} : rowDrag(k)),
+    onclick: (e) => (e.metaKey || e.ctrlKey || e.shiftKey ? pick(e, k) : open(it.path, it.data)),
+  },
     h('span', { class: 'm ' + it.data.method }, it.data.method),
     h('span', { class: 'name' }, it.data.name || it.path.split('/').pop(),
       showPath ? h('div', { class: 'path' }, it.path.split('/').slice(0, -1).join(' / ')) : null),
@@ -1152,6 +1289,7 @@ const reqRow = (it, showPath) =>
       class: 'kebab', title: 'More actions',
       onclick: (e) => { e.stopPropagation(); menu(e.currentTarget, [['Rename…', () => renameReq(it)], ['Delete', () => delReq(it), true]]); },
     }, icon('kebab')));
+};
 
 // group flat paths into a nested tree
 function buildTree(items) {
@@ -1178,8 +1316,10 @@ function renderNode(n, prefix) {
     const p = prefix ? prefix + '/' + name : name;
     const isOpen = state.openDirs.has(p);
     // folder row with open/closed icon, children render only when open
-    return h('div', {},
-      h('div', { class: 'frow' + (isBusy(p) ? ' working' : ''), onclick: () => { isOpen ? state.openDirs.delete(p) : state.openDirs.add(p); renderSide(); } },
+    const frow = h('div', {
+        class: 'frow' + (isSel('d:' + p) ? ' sel' : '') + (isBusy(p) ? ' working' : ''), ...rowDrag('d:' + p),
+        onclick: (e) => (e.metaKey || e.ctrlKey || e.shiftKey ? pick(e, 'd:' + p) : (isOpen ? state.openDirs.delete(p) : state.openDirs.add(p), renderSide())),
+      },
         icon(isOpen ? 'folderOpen' : 'folder'), h('span', { class: 'name' }, name),
         h('button', {
           class: 'kebab', title: 'Folder actions',
@@ -1190,8 +1330,10 @@ function renderNode(n, prefix) {
             ['Export…', () => exportMenu(p)],
             ['Delete folder', () => delFolder(p), true],
           ]); },
-        }, icon('kebab'))),
-      isOpen ? h('div', { class: 'indent' }, renderNode(n.dirs[name], p)) : null);
+        }, icon('kebab')));
+    // folders accept drops
+    dropTarget(frow, p);
+    return h('div', {}, frow, isOpen ? h('div', { class: 'indent' }, renderNode(n.dirs[name], p)) : null);
   });
   const reqs = n.reqs.sort((a, b) => cmp(a.path, b.path)).map((it) => reqRow(it, false));
   return [...dirs, ...reqs];
@@ -1358,7 +1500,7 @@ async function renderSide() {
     return box.append(...hits.slice(0, 200).map((it) => reqRow(it, true)),
       hits.length > 200 ? h('div', { class: 'empty' }, `${hits.length - 200} more, refine your search`) : null);
   }
-  box.append(...renderNode(buildTree(state.items), ''));
+  box.append(...(state.sel.size ? [selBar()] : []), ...renderNode(buildTree(state.items), ''));
 }
 
 // drag the edge of the sidebar to resize it, width is remembered
