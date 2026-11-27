@@ -531,7 +531,7 @@ function jsonFormat(src) {
   const lines = [];
   let line = '', depth = 0, lineDepth = 0, nl = false;
   const add = (s) => { if (!line) lineDepth = depth; line += s; };
-  const flush = () => { if (line.trim()) lines.push('  '.repeat(lineDepth) + line.trim()); line = ''; };
+  const flush = () => { if (line.trim()) lines.push('\t'.repeat(lineDepth) + line.trim()); line = ''; };
   const nextCh = (i) => { while (i < src.length && /\s/.test(src[i])) i++; return src[i]; };
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
@@ -857,7 +857,7 @@ const fmtSize = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 102
 function reqText(q) {
   let t = `${q.method} ${q.url}\n\n` + Object.entries(q.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n');
   if (q.multipart) t += '\n\n[multipart/form-data]\n' + q.multipart.map((f) => `${f.key} = ${f.file ? '@' + f.file.name : f.fileName ? '@' + f.fileName : f.value}`).join('\n');
-  else if (q.body) { let b = q.body; try { b = JSON.stringify(JSON.parse(b), null, 2); } catch { /* keep raw */ } t += '\n\n' + b; }
+  else if (q.body) { let b = q.body; try { b = JSON.stringify(JSON.parse(b), null, '\t'); } catch { /* keep raw */ } t += '\n\n' + b; }
   return t;
 }
 

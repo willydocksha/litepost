@@ -435,9 +435,9 @@ body.side-off .topbar #side-toggle { display: inline-flex; }
 
 /* json body editor with color layer */
 .bodywrap { position: relative; background: var(--inset); border-radius: 8px; }
-.bodywrap textarea.body { position: relative; background: none; color: transparent; caret-color: var(--text); display: block; white-space: pre-wrap; word-break: break-all; font-size: 13px; }
+.bodywrap textarea.body { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; tab-size: 4; position: relative; background: none; color: transparent; caret-color: var(--text); display: block; white-space: pre-wrap; word-break: break-all; font-size: 13px; }
 .bodywrap textarea.body::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); color: transparent; }
-.body-hl { position: absolute; inset: 0; margin: 0; border: 1px solid transparent; padding: 7px 11px; overflow: hidden; pointer-events: none; white-space: pre-wrap; word-break: break-all; font: 13px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--text); background: none; }
+.body-hl { tab-size: 4; position: absolute; inset: 0; margin: 0; border: 1px solid transparent; padding: 7px 11px; overflow: hidden; pointer-events: none; white-space: pre-wrap; word-break: break-all; font: 13px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--text); background: none; }
 .jc { color: var(--jc); font-style: italic; }
 
 /* history page */
