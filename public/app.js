@@ -526,6 +526,59 @@ function jsonStrip(src) {
   return out;
 }
 
+// converter: a pasted list (one per line or comma separated) to an array-like text
+async function listToArray(ta) {
+  // the dialog steals focus, remember where the caret was
+  const [a, b] = [ta.selectionStart, ta.selectionEnd];
+  const input = h('textarea', { class: 'lta-in', placeholder: 'Paste a list here, one item per line or separated by commas', spellcheck: false, value: ta.value.slice(a, b) });
+  const out = h('textarea', { class: 'lta-out', readOnly: true, spellcheck: false, placeholder: '["…"]' });
+  const count = h('span', { class: 'lta-n' });
+  // radio group, returns its row and a getter
+  const group = (name, title, opts, def) => {
+    const els = opts.map(([v, label]) => h('label', { class: 'lta-opt' }, h('input', { type: 'radio', name: 'lta-' + name, value: v, checked: v === def, onchange: paint }), label));
+    return [h('div', { class: 'lta-row' }, h('span', { class: 'lta-h' }, title), ...els), () => els.find((l) => l.firstChild.checked).firstChild.value];
+  };
+  const [qRow, quote] = group('q', 'Quotes', [['"', '"  "'], ["'", "'  '"], ['', 'None']], '"');
+  const [bRow, brack] = group('b', 'Brackets', [['[', '[ ]'], ['{', '{ }'], ['(', '( )'], ['', 'None']], '[');
+  const chk = (label, on) => { const c = h('input', { type: 'checkbox', checked: on, onchange: paint }); return [h('label', { class: 'lta-opt' }, c, label), c]; };
+  const [lUniq, cUniq] = chk('Remove duplicates', true);
+  const [lNum, cNum] = chk('Keep numbers unquoted', false);
+  const [lOne, cOne] = chk('One item per line', true);
+  const PAIRS = { '[': ']', '{': '}', '(': ')', '': '' };
+  // split, trim, drop empty, quote and wrap
+  function paint() {
+    let items = input.value.split(/[\n,;]+/).map((x) => x.trim().replace(/^["']|["']$/g, '').trim()).filter(Boolean);
+    if (cUniq.checked) items = [...new Set(items)];
+    const qt = quote();
+    const q = items.map((x) => {
+      if (!qt || (cNum.checked && /^-?\d+(\.\d+)?$/.test(x))) return x;
+      return qt === '"' ? JSON.stringify(x) : "'" + x.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+    });
+    const [o, c] = [brack(), PAIRS[brack()]];
+    out.value = !q.length ? '' : cOne.checked && q.length > 1 ? o + '\n' + q.map((x) => '\t' + x).join(',\n') + '\n' + c : o + q.join(', ') + c;
+    count.textContent = q.length ? q.length + ' item' + (q.length > 1 ? 's' : '') : '';
+  }
+  input.addEventListener('input', paint);
+  const r = await modal({
+    title: 'List converter', cls: 'lta',
+    content: h('div', { class: 'lta-box' },
+      h('div', { class: 'lta-h' }, 'List'), input,
+      qRow, bRow, h('div', { class: 'lta-row' }, lUniq, lNum, lOne),
+      h('div', { class: 'lta-h' }, 'Result ', count), out),
+    buttons: [{ label: 'Cancel', value: null, cancel: true }, { label: 'Copy', value: 'copy' }, { label: 'Insert', value: 'ins', cls: 'primary' }],
+    onOpen: () => { paint(); input.focus(); },
+  });
+  if (!r || !out.value) return;
+  if (r === 'copy') { navigator.clipboard?.writeText(out.value); return toast('Copied'); }
+  // replace the selection, or insert at the caret
+  ta.focus();
+  ta.setSelectionRange(a, b);
+  if (!document.execCommand('insertText', false, out.value)) {
+    ta.setRangeText(out.value, a, b, 'end');
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+
 // pretty print without parsing, so comments and {{vars}} survive
 function jsonFormat(src) {
   const lines = [];
@@ -698,7 +751,8 @@ function renderReq() {
       };
       if (r.body.type === 'json') {
         body.firstChild.append(
-          h('button', { class: 'fmt', title: 'Format JSON (Cmd/Ctrl+Shift+F)', onclick: fmt }, icon('wand', 15), 'Format'));
+          h('button', { class: 'fmt', title: 'Format JSON (Cmd/Ctrl+Shift+F)', onclick: fmt }, icon('wand', 15), 'Format'),
+          h('button', { class: 'fmt', title: 'Turn a list into an array with quotes and brackets', onclick: () => listToArray(ta) }, icon('swap', 15), 'List converter'));
         ta.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); fmt(); } });
       }
       // tab types a tab instead of moving focus, shift+tab removes one, multi line selections indent
