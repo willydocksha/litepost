@@ -1252,17 +1252,24 @@ function dropTarget(el, target) {
   const box = $('#side-body');
   let speed = 0;
   let raf = 0;
-  const tick = () => { box.scrollTop += speed; raf = speed ? requestAnimationFrame(tick) : 0; };
+  let last = 0;
+  // keeps going only while dragover events keep arriving
+  const tick = () => {
+    if (!speed || performance.now() - last > 120) { speed = 0; raf = 0; return; }
+    box.scrollTop += speed;
+    raf = requestAnimationFrame(tick);
+  };
   box.addEventListener('dragover', (e) => {
     const r = box.getBoundingClientRect();
     const edge = 48;
+    last = performance.now();
     speed = e.clientY < r.top + edge ? -Math.ceil((r.top + edge - e.clientY) / 4) : e.clientY > r.bottom - edge ? Math.ceil((e.clientY - (r.bottom - edge)) / 4) : 0;
     if (speed && !raf) raf = requestAnimationFrame(tick);
   });
+  // any drop or end of drag stops it, folder rows swallow the drop so listen in capture
   const stop = () => { speed = 0; };
-  box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) stop(); });
-  box.addEventListener('drop', stop);
-  document.addEventListener('dragend', stop);
+  document.addEventListener('drop', stop, true);
+  document.addEventListener('dragend', stop, true);
   // the empty area is the top level
   dropTarget(box, '');
 })();
