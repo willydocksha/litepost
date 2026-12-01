@@ -1135,6 +1135,24 @@ async function save() {
   toast('Saved ' + r.path);
 }
 
+// create a request straight inside a folder: ask the name, save it, then open it
+async function newReqIn(folder) {
+  const name = await askText('New request in ' + (folder.split('/').pop() || folder), {
+    placeholder: 'request name', ok: 'Create', hint: 'Saved in ' + folder + '/',
+  });
+  const n = (name || '').trim().replace(/\//g, '-');
+  if (!n) return;
+  const path = folder + '/' + n;
+  // avoid silently overwriting an existing request
+  if (state.items.some((i) => i.path === path)) return toast('"' + n + '" already exists here');
+  const data = { ...newReq(), name: n };
+  const r = await put('/api/request', { path, data });
+  state.openDirs.add(folder);
+  await loadTree();
+  open(r.path, data);
+  $('#url').focus();
+}
+
 // delete a saved request after confirmation
 async function delReq(it) {
   if (!(await ask(`Delete "${it.path}"? This cannot be undone.`, { title: 'Delete request', ok: 'Delete', danger: true }))) return;
@@ -1411,7 +1429,7 @@ function renderNode(n, prefix) {
         h('button', {
           class: 'kebab', title: 'Folder actions',
           onclick: (e) => { e.stopPropagation(); menu(e.currentTarget, [
-            ['New request here', () => open(null, newReq(), null, p + '/')],
+            ['New request here', () => newReqIn(p)],
             ['New subfolder…', () => newFolder(p)],
             ['Rename…', () => renameFolder(p)],
             ['Export…', () => exportMenu(p)],
