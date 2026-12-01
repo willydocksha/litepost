@@ -174,7 +174,10 @@ module.exports = function pgStore(url) {
     },
     async delRequest(ws, rel) {
       await init();
-      await sql`delete from requests where ws = ${id(ws)} and path = ${reqParts(rel).join('/')}`;
+      // match the path exactly as listed too, in case it was stored before cleaning rules
+      const raw = String(rel || '');
+      const rows = await sql`delete from requests where ws = ${id(ws)} and path in ${sql([...new Set([raw, reqParts(rel).join('/')])])} returning path`;
+      return rows.length;
     },
     async delRequests(ws, paths) {
       await init();

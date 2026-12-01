@@ -1157,8 +1157,10 @@ async function newReqIn(folder) {
 async function delReq(it) {
   if (!(await ask(`Delete "${it.path}"? This cannot be undone.`, { title: 'Delete request', ok: 'Delete', danger: true }))) return;
   await working([it.path], async () => {
-    await api('/api/request?path=' + encodeURIComponent(it.path), { method: 'DELETE' });
-    dropTabs((t) => t.curPath === it.path);
+    const r = await api('/api/request?path=' + encodeURIComponent(it.path), { method: 'DELETE' });
+    // the server found nothing at that path: say so instead of failing silently
+    if (r.deleted === 0) await tell('Nothing was deleted, the server has no request at this path:\n' + JSON.stringify(it.path), 'Could not delete');
+    else dropTabs((t) => t.curPath === it.path);
     await loadTree();
   });
 }

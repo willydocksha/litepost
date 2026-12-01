@@ -354,8 +354,8 @@ async function api(req, res, url) {
   }
   if (pathname === '/api/request' && m === 'DELETE') {
     must(role, 'editor');
-    await store.delRequest(ws, url.searchParams.get('path'));
-    return json(res, 200, { ok: true });
+    const deleted = await store.delRequest(ws, url.searchParams.get('path'));
+    return json(res, 200, { ok: true, deleted });
   }
   if (pathname === '/api/folder' && m === 'POST') {
     must(role, 'editor');

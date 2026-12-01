@@ -133,8 +133,11 @@ module.exports = function fileStore(root) {
     },
     async delRequest(ws, rel) {
       need(ws);
-      fs.rmSync(reqFile(ws, rel), { force: true });
-      prune(ws, path.dirname(reqFile(ws, rel)));
+      const file = reqFile(ws, rel);
+      const had = fs.existsSync(file);
+      fs.rmSync(file, { force: true });
+      prune(ws, path.dirname(file));
+      return had ? 1 : 0;
     },
     async delRequests(ws, paths) {
       for (const x of paths) await this.delRequest(ws, x);
