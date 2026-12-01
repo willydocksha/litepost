@@ -278,14 +278,17 @@ const tell = (message, title = 'Notice') =>
     buttons: [{ label: 'OK', value: true, cls: 'primary', cancel: true }],
     onOpen: (d) => d.querySelector('.row-end button').focus(),
   });
-async function askText(title, { value = '', placeholder = '', ok = 'OK', type = 'text' } = {}) {
+async function askText(title, { value = '', placeholder = '', ok = 'OK', type = 'text', hint = '', selectFrom = 0 } = {}) {
   const input = h('input', { class: 'modal-input', type, value, placeholder, spellcheck: false });
+  // optional helper text under the input
+  const content = hint ? h('div', {}, input, h('p', { class: 'modal-hint' }, hint)) : input;
   const r = await modal({
-    title, content: input,
+    title, content,
     buttons: [{ label: 'Cancel', value: null, cancel: true }, { label: ok, value: '\0ok', cls: 'primary' }],
     onOpen: (d, done) => {
       input.focus();
-      input.select();
+      // select only the tail (e.g. the name) so the folder part stays untouched
+      input.setSelectionRange(selectFrom, input.value.length);
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); done('\0ok'); } });
     },
   });
@@ -1071,7 +1074,7 @@ function renderTabs(scroll) {
   const bar = $('#tabbar');
   bar.replaceChildren(...state.tabs.map((t) =>
     h('div', {
-      class: 'rtab' + (t === state.tab && !state.histPage ? ' on' : ''), title: t.curPath || t.cur.url || '',
+      class: 'rtab' + (t === state.tab && !state.histPage ? ' on' : ''), title: t.cur.method + ' ' + (t.curPath || t.cur.url || tabName(t)),
       onclick: () => { if (t !== state.tab || state.histPage) activate(t); },
       onauxclick: (e) => { if (e.button === 1) { e.preventDefault(); closeTab(t); } },
     },
@@ -1114,7 +1117,13 @@ function restoreTabs() {
 async function save() {
   let p = state.curPath;
   if (!p) {
-    p = await askText('Save request', { value: (state.savePrefix || 'general/') + (state.cur.name === 'New request' ? '' : state.cur.name), placeholder: 'folder/name', ok: 'Save' });
+    // folder comes from where "New request here" was clicked, name is guessed from the url
+    const folder = state.savePrefix || 'general/';
+    const guess = state.cur.name !== 'New request' ? state.cur.name : (sub(state.cur.url).split('?')[0].split('/').filter(Boolean).pop() || '');
+    p = await askText('Save request', {
+      value: folder + guess, placeholder: 'folder/name', ok: 'Save', selectFrom: folder.length,
+      hint: 'Saved as folder/name. The text after the last "/" is the request name, and missing folders are created.',
+    });
     if (!p || !p.trim()) return;
   }
   state.cur.name = p.split('/').pop();
