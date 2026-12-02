@@ -354,7 +354,8 @@ async function api(req, res, url) {
   }
   if (pathname === '/api/request' && m === 'DELETE') {
     must(role, 'editor');
-    const deleted = await store.delRequest(ws, url.searchParams.get('path'));
+    // "path" is taken: vercel rewrites add their own path param to the query, so use "rel"
+    const deleted = await store.delRequest(ws, url.searchParams.get('rel') ?? url.searchParams.get('path'));
     return json(res, 200, { ok: true, deleted });
   }
   if (pathname === '/api/folder' && m === 'POST') {

@@ -1157,7 +1157,7 @@ async function newReqIn(folder) {
 async function delReq(it) {
   if (!(await ask(`Delete "${it.path}"? This cannot be undone.`, { title: 'Delete request', ok: 'Delete', danger: true }))) return;
   await working([it.path], async () => {
-    const r = await api('/api/request?path=' + encodeURIComponent(it.path), { method: 'DELETE' });
+    const r = await api('/api/request?rel=' + encodeURIComponent(it.path), { method: 'DELETE' });
     // the server found nothing at that path: say so instead of failing silently
     if (r.deleted === 0) await tell('Nothing was deleted, the server has no request at this path:\n' + JSON.stringify(it.path), 'Could not delete');
     else dropTabs((t) => t.curPath === it.path);
@@ -1211,7 +1211,7 @@ async function renameReq(it) {
   const data = { ...it.data, name: n.trim() };
   const r = await put('/api/request', { path: np, data });
   if (r.error) return tell(r.error, 'Could not rename');
-  await api('/api/request?path=' + encodeURIComponent(it.path), { method: 'DELETE' });
+  await api('/api/request?rel=' + encodeURIComponent(it.path), { method: 'DELETE' });
   state.tabs.forEach((t) => {
     if (t.curPath !== it.path) return;
     const clean = !isDirty(t);
@@ -1308,7 +1308,7 @@ async function moveTo(keys, target) {
       if (taken.has(np)) { fails.push(base(rp) + ': a request with the same name already exists there'); continue; }
       const r = await put('/api/request', { path: np, data: it.data });
       if (r.error) { fails.push(base(rp) + ': ' + r.error); continue; }
-      await api('/api/request?path=' + encodeURIComponent(rp), { method: 'DELETE' });
+      await api('/api/request?rel=' + encodeURIComponent(rp), { method: 'DELETE' });
       state.tabs.forEach((t) => { if (t.curPath === rp) t.curPath = r.path; });
     }
   } finally { bz.done(); }
