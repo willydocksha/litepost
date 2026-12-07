@@ -720,6 +720,10 @@ function renderReq() {
   const body = $('#req-body');
   body.replaceChildren();
   body.hidden = !!state.reqHide;
+  // folded panel shrinks to its tab row
+  $('#req-panel').classList.toggle('folded', !!state.reqHide);
+  $('#req-grip').classList.toggle('off', !!state.reqHide);
+  body.classList.toggle('fill', state.reqTab === 'body' && (r.body.type === 'json' || r.body.type === 'text'));
   if (state.reqHide) return;
   const inh = inherited();
   if (state.reqTab === 'params') body.append(kvEditor(r.params));
@@ -872,6 +876,48 @@ function build() {
 
 // ---------- send and response ----------
 
+// true when the url points at the user's own machine
+function isLocalUrl(u) {
+  try {
+    const host = new URL(u).hostname;
+    return ['localhost', '127.0.0.1', '[::1]'].includes(host) || host.endsWith('.localhost');
+  } catch { return false; }
+}
+
+// perform the request from the browser, shaped like the server's response
+async function sendFromBrowser(r, signal) {
+  const started = Date.now();
+  try {
+    const init = { method: r.method, headers: r.headers || {}, signal, redirect: 'follow' };
+    if (!['GET', 'HEAD'].includes(r.method)) {
+      if (r.multipart) {
+        const fd = new FormData();
+        r.multipart.forEach((f) => {
+          if (f.file?.data) fd.append(f.key, new Blob([Uint8Array.from(atob(f.file.data), (c) => c.charCodeAt(0))], { type: f.file.type || 'application/octet-stream' }), f.file.name || 'file');
+          else fd.append(f.key, f.value ?? '');
+        });
+        init.body = fd;
+        // let fetch set the multipart boundary
+        for (const k of Object.keys(init.headers)) if (k.toLowerCase() === 'content-type') delete init.headers[k];
+      } else if (r.body) init.body = r.body;
+    }
+    const res = await fetch(r.url, init);
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return {
+      status: res.status,
+      statusText: res.statusText,
+      time: Date.now() - started,
+      size: buf.length,
+      headers: [...res.headers.entries()],
+      body: new TextDecoder().decode(buf),
+      truncated: false,
+    };
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    return { error: `${e.message}. The browser could not reach ${r.url}: check the server is running and allows CORS, and allow local network access for this site if the browser asks.`, time: Date.now() - started };
+  }
+}
+
 // send request and show response
 async function send() {
   const tab = state.tab;
@@ -903,7 +949,9 @@ async function send() {
   const { missing, lostFiles, ...sent } = out;
   let res;
   try {
-    res = await api('/api/send', { method: 'POST', signal: tab.abort.signal, body: JSON.stringify({ ...sent, draft: tab.cur }, stripFile) });
+    // a local url can only be reached from the browser, so call it from here
+    const clientResult = isLocalUrl(sent.url) && !isLocalUrl(location.href) ? await sendFromBrowser(sent, tab.abort.signal) : undefined;
+    res = await api('/api/send', { method: 'POST', signal: tab.abort.signal, body: JSON.stringify({ ...sent, draft: tab.cur, clientResult }, stripFile) });
   } catch (e) {
     res = e.name === 'AbortError' ? { error: 'Request cancelled', time: Date.now() - tab.sentAt } : null;
   }
@@ -1113,6 +1161,98 @@ function restoreTabs() {
   } else renderTabs();
 }
 
+
+// save dialog: a tree picker for the folder and a separate field for the request name
+async function askSave({ folder, name }) {
+  const root = buildTree(state.items);
+  // make sure the default folder shows up even when it does not exist yet
+  let cur = folder.split('/').filter(Boolean);
+  let n = root;
+  for (const p of cur) n = n.dirs[p] ||= { dirs: {}, reqs: [] };
+  // folders that are expanded in the picker, the chosen folder's parents start open
+  const open = new Set(cur.map((_, i) => cur.slice(0, i + 1).join('/')));
+  let panelOpen = false;
+
+  const crumb = h('div', { class: 'fp-crumb' });
+  const caret = icon('chevron', 15);
+  const field = h('button', { type: 'button', class: 'fp-field', onclick: () => { panelOpen = !panelOpen; paint(); } }, crumb, caret);
+  const panel = h('div', { class: 'fp-panel', hidden: true });
+  const nameIn = h('input', { class: 'modal-input', value: name, placeholder: 'request name', spellcheck: false });
+  const err = h('p', { class: 'modal-hint fp-err' });
+
+  // selected folder as "[icon] Parent / [icon] Child"
+  const paintCrumb = () => {
+    crumb.replaceChildren();
+    if (!cur.length) return crumb.append(h('span', { class: 'fp-ph' }, 'Choose a folder'));
+    cur.forEach((p, i) => {
+      if (i) crumb.append(h('span', { class: 'fp-sep' }, '/'));
+      crumb.append(h('span', { class: 'fp-seg' }, icon('folder', 15), h('span', {}, p)));
+    });
+  };
+
+  // one tree row per folder, children indented under the parent
+  const rows = (node, prefix, depth) => Object.keys(node.dirs).sort(cmp).flatMap((d) => {
+    const path = prefix ? prefix + '/' + d : d;
+    const kids = Object.keys(node.dirs[d].dirs).length > 0;
+    const isOpen = open.has(path);
+    const sel = cur.join('/') === path;
+    const row = h('div', {
+      class: 'fp-row' + (sel ? ' sel' : ''), role: 'option', style: 'padding-left:' + (8 + depth * 18) + 'px',
+      onclick: () => { cur = path.split('/'); paintCrumb(); paintPanel(); },
+      ondblclick: () => { panelOpen = false; paint(); },
+    },
+    // chevron toggles children without picking the folder
+    h('span', { class: 'fp-tog' + (kids ? '' : ' none') + (isOpen ? ' open' : ''), onclick: (e) => { e.stopPropagation(); isOpen ? open.delete(path) : open.add(path); paintPanel(); } }, kids ? icon('chevron', 13) : null),
+    icon(isOpen && kids ? 'folderOpen' : 'folder', 16), h('span', { class: 'fp-name' }, d),
+    sel ? h('span', { class: 'fp-ok' }, icon('check', 15)) : null);
+    return [row, ...(isOpen ? rows(node.dirs[d], path, depth + 1) : [])];
+  });
+
+  // inline "new folder" under the chosen folder
+  const addFolder = () => {
+    const inp = h('input', { class: 'modal-input', placeholder: cur.length ? 'new folder in ' + cur.join('/') : 'new folder name', spellcheck: false });
+    const row = h('div', { class: 'fp-new' }, icon('folder', 16), inp);
+    panel.append(row);
+    inp.focus();
+    const commit = () => {
+      const v = inp.value.trim().replace(/\//g, '-');
+      if (v) { cur = [...cur, v]; open.add(cur.slice(0, -1).join('/')); }
+      let t = root;
+      for (const p of cur) t = t.dirs[p] ||= { dirs: {}, reqs: [] };
+      paintCrumb(); paintPanel();
+    };
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commit(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); paintPanel(); }
+    });
+    inp.addEventListener('blur', () => setTimeout(() => row.isConnected && paintPanel(), 120));
+  };
+  const paintPanel = () => {
+    panel.replaceChildren(...rows(root, '', 0));
+    if (!panel.children.length) panel.append(h('div', { class: 'fp-empty' }, 'No folders yet'));
+    panel.append(h('button', { type: 'button', class: 'fp-add', onclick: addFolder }, icon('plus', 14), cur.length ? 'New folder in ' + cur[cur.length - 1] : 'New folder'));
+  };
+  const paint = () => { panel.hidden = !panelOpen; field.classList.toggle('open', panelOpen); if (panelOpen) paintPanel(); };
+  paintCrumb();
+
+  const content = h('div', { class: 'fp' },
+    h('label', { class: 'fp-lbl' }, 'Folder'), field, panel,
+    h('label', { class: 'fp-lbl' }, 'Request name'), nameIn, err);
+  const r = await modal({
+    title: 'Save request', content, cls: 'fp-modal',
+    buttons: [{ label: 'Cancel', value: null, cancel: true }, { label: 'Save', value: '\0ok', cls: 'primary' }],
+    onOpen: (d, done) => {
+      nameIn.focus();
+      nameIn.select();
+      // enter in the name field saves, as long as a folder and a name are set
+      nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); done('\0ok'); } });
+    },
+  });
+  if (r !== '\0ok') return null;
+  const nm = nameIn.value.trim().replace(/\//g, '-');
+  return nm ? [...cur, nm].join('/') : null;
+}
+
 // save current request to the workspace folder
 async function save() {
   let p = state.curPath;
@@ -1120,11 +1260,8 @@ async function save() {
     // folder comes from where "New request here" was clicked, name is guessed from the url
     const folder = state.savePrefix || 'general/';
     const guess = state.cur.name !== 'New request' ? state.cur.name : (sub(state.cur.url).split('?')[0].split('/').filter(Boolean).pop() || '');
-    p = await askText('Save request', {
-      value: folder + guess, placeholder: 'folder/name', ok: 'Save', selectFrom: folder.length,
-      hint: 'Saved as folder/name. The text after the last "/" is the request name, and missing folders are created.',
-    });
-    if (!p || !p.trim()) return;
+    p = await askSave({ folder, name: guess });
+    if (!p) return;
   }
   state.cur.name = p.split('/').pop();
   const r = await put('/api/request', { path: p, data: state.cur });
@@ -1610,6 +1747,27 @@ async function renderSide() {
   box.append(...(state.sel.size ? [selBar()] : []), ...renderNode(buildTree(state.items), ''));
 }
 
+// drag the line under the request panel to resize it, height is remembered
+(function reqResize() {
+  const grip = $('#req-grip');
+  const set = (px) => document.querySelector('main').style.setProperty('--req-h', px ? Math.round(px) + 'px' : '');
+  try { set(parseInt(localStorage.getItem('lp.reqh')) || 0); } catch { /* storage blocked */ }
+  grip.onpointerdown = (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    const panel = $('#req-panel');
+    const y0 = e.clientY, h0 = panel.offsetHeight;
+    document.body.classList.add('resizing-y');
+    grip.onpointermove = (m) => set(Math.min(Math.max(h0 + m.clientY - y0, 120), Math.max(160, document.querySelector('main').clientHeight - 260)));
+    grip.onpointerup = () => {
+      grip.onpointermove = grip.onpointerup = null;
+      document.body.classList.remove('resizing-y');
+      try { localStorage.setItem('lp.reqh', parseInt(document.querySelector('main').style.getPropertyValue('--req-h')) || ''); } catch { /* ignore */ }
+    };
+  };
+  grip.ondblclick = () => { set(0); try { localStorage.removeItem('lp.reqh'); } catch { /* ignore */ } };
+})();
+
 // drag the edge of the sidebar to resize it, width is remembered
 (function sideResize() {
   const grip = $('#side-grip');
@@ -1983,18 +2141,35 @@ function parseCurl(text) {
   return { method, url, params, headers, body, auth };
 }
 
-// fill the editor from a pasted curl command
-function applyCurl(text) {
-  let r;
-  try {
-    r = parseCurl(text);
-  } catch (e) {
-    return toast('Could not read that cURL command: ' + e.message);
-  }
+// fill the editor from a parsed curl request
+function applyCurl(r) {
+  // json bodies come in already formatted
+  if (r.body.type === 'json' && r.body.content.trim()) r.body.content = jsonFormat(r.body.content);
   Object.assign(state.cur, r);
   state.reqTab = r.body.type !== 'none' && !r.params.length && !r.headers.length ? 'body' : state.reqTab;
   renderReq();
   toast('Request filled from cURL');
+}
+
+// popup to check a pasted curl command before importing it
+async function importCurl(text) {
+  const area = h('textarea', { class: 'curl-in', spellcheck: false, value: text });
+  const st = h('p', { class: 'curl-st' });
+  let parsed = null;
+  // parse on every edit, the import button only works for a valid command
+  const check = (dlg) => {
+    try { parsed = parseCurl(area.value.trim()); } catch (e) { parsed = null; st.textContent = '✗ ' + e.message; }
+    if (parsed) st.textContent = `✓ Valid cURL: ${parsed.method} ${parsed.url}`;
+    st.className = 'curl-st ' + (parsed ? 'ok' : 'bad');
+    const btn = dlg?.querySelector('.row-end button:last-child');
+    if (btn) btn.disabled = !parsed;
+  };
+  const ok = await modal({
+    title: 'Import cURL', cls: 'curl', content: h('div', {}, area, st),
+    buttons: [{ label: 'Cancel', value: false, cancel: true }, { label: 'Import', value: true, cls: 'primary' }],
+    onOpen: (d) => { area.addEventListener('input', () => check(d)); check(d); d.querySelector('.row-end button:last-child').focus(); },
+  });
+  if (ok && parsed) applyCurl(parsed);
 }
 
 // ---------- export ----------
@@ -2560,7 +2735,7 @@ function init() {
   // pasting a curl command fills the whole request
   $('#url').addEventListener('paste', (e) => {
     const t = (e.clipboardData?.getData('text') || '').trim();
-    if (/^curl\s/i.test(t)) { e.preventDefault(); applyCurl(t); }
+    if (/^curl\s/i.test(t)) { e.preventDefault(); importCurl(t); }
   });
   // hide or show the sidebar, remembered
   const setSide = (off) => {

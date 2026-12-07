@@ -395,7 +395,11 @@ async function api(req, res, url) {
   if (pathname === '/api/send' && m === 'POST') {
     must(role, 'editor');
     const r = await readBody(req);
-    const out = await doSend(r);
+    // local urls are sent by the browser, the server only records the result
+    const cr = r.clientResult;
+    const out = cr && typeof cr === 'object'
+      ? { ...cr, body: String(cr.body ?? '').slice(0, MAX_BODY), headers: Array.isArray(cr.headers) ? cr.headers : [] }
+      : await doSend(r);
     try {
       await store.histPush(ws, histEntry(r, out, user.name || user.email));
     } catch (e) {
