@@ -580,7 +580,23 @@ dialog.fp-modal { width: min(480px, 92vw); }
 
 /* curl import dialog */
 dialog.modal.curl { width: min(620px, 94vw); }
-.curl-in { width: 100%; height: 220px; resize: none; font-size: 12.5px; line-height: 1.55; tab-size: 4; white-space: pre; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.curl-box { position: relative; height: 240px; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; --g: 44px; font: 12.5px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.curl-box:focus-within { border-color: var(--accent); }
+.curl-in, .curl-hl { position: absolute; inset: 0; margin: 0; border: 0; font: inherit; tab-size: 4; }
+.curl-in { width: 100%; height: 100%; resize: none; padding: 8px 12px 8px calc(var(--g) + 10px); background: none; color: transparent; caret-color: var(--text); white-space: pre; box-shadow: none; }
+.curl-in:focus { box-shadow: none; }
+.curl-in::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); color: transparent; }
+.curl-in.wrap { white-space: pre-wrap; word-break: break-all; }
+.curl-hl { padding: 8px 0; overflow: hidden; pointer-events: none; color: var(--text); }
+.curl-hl .cl { display: flex; width: max-content; min-width: 100%; }
+.curl-hl .cl > i { position: sticky; left: 0; z-index: 1; flex: none; box-sizing: border-box; width: var(--g); padding-right: 10px; text-align: right; font-style: normal; color: var(--muted); background: var(--inset); user-select: none; }
+.curl-hl .cl > span { flex: 1; padding: 0 12px 0 10px; white-space: pre; }
+.curl-hl.wrap .cl { width: auto; }
+.curl-hl.wrap .cl > span { min-width: 0; white-space: pre-wrap; word-break: break-all; padding-right: calc(12px + var(--sb, 0px)); }
 .curl-st { margin: 8px 0 0; font-size: 12px; min-height: 18px; color: var(--muted); }
 .curl-st.ok { color: var(--ok); }
 .curl-st.bad { color: var(--err); }
+.curl-bar { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; color: var(--muted); font-weight: 600; }
+.curl-bar .grow { flex: 1; }
+.curl-bar .ib.on { color: var(--accent); background: var(--hover); }
+.curl-in.wrap { white-space: pre-wrap; word-break: break-all; }

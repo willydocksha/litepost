@@ -89,6 +89,7 @@ const ICONS = {
   'chevron-down': '<path d="m6 9 6 6 6-6"/>',
   'chevron-up': '<path d="m18 15-6-6-6 6"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  wrap: '<path d="M3 6h18M3 12h14a3 3 0 0 1 0 6h-4m0 0 2-2m-2 2 2 2M3 18h5"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
   fill: '<path d="M4 12h11m0 0-4-4m4 4-4 4M20 5v14"/>',
   save: '<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/>',
@@ -2074,6 +2075,11 @@ function parseCurl(text) {
       }
     } else if (!o.url) o.url = w;
   }
+  return buildReq(o);
+}
+
+// turn collected request options into a litepost request, shared by curl and powershell
+function buildReq(o) {
   if (!o.url) throw new Error('no url found');
 
   // url and query params
@@ -2141,6 +2147,101 @@ function parseCurl(text) {
   return { method, url, params, headers, body, auth };
 }
 
+// turn a powershell Invoke-WebRequest / Invoke-RestMethod command into a litepost request
+function parsePowerShell(text) {
+  // a backtick at the end of a line continues the command
+  const src = text.replace(/`\r?\n/g, ' ');
+  const o = { method: '', url: '', headers: [], data: [], form: [], user: '', get: false, head: false, json: false };
+  // backtick escapes and doubled quotes inside double quoted strings
+  const unDq = (v) => v.replace(/`([\s\S])|""/g, (m, c) => (m === '""' ? '"' : c === 'n' ? '\n' : c === 't' ? '\t' : c === 'r' ? '\r' : c === '0' ? '\0' : c));
+  const unSq = (v) => v.replace(/''/g, "'");
+  // session user agent and cookies
+  const strRe = String.raw`"(?:` + '`[\\s\\S]|""|[^"`])*"' + String.raw`|'(?:''|[^'])*'`;
+  const val = (q) => (q[0] === '"' ? unDq(q.slice(1, -1)) : unSq(q.slice(1, -1)));
+  const ua = new RegExp(String.raw`\.UserAgent\s*=\s*(` + strRe + ')').exec(src);
+  if (ua) o.headers.push('User-Agent: ' + val(ua[1]));
+  const ck = [...src.matchAll(new RegExp(String.raw`System\.Net\.Cookie\(\s*(` + strRe + String.raw`)\s*,\s*(` + strRe + ')', 'g'))];
+  if (ck.length) o.headers.push('Cookie: ' + ck.map((m) => val(m[1]) + '=' + val(m[2])).join('; '));
+  // tokens: strings, @{ } blocks, = ; and bare words
+  const re = new RegExp('(' + strRe + String.raw`)|(@\{)|(\})|(=)|(;)|([^\s"'=;{}]+)`, 'g');
+  const tok = [...src.matchAll(re)].map((m) => (m[1] ? { s: val(m[1]) } : { w: m[0] }));
+  let i = tok.findIndex((x) => x.w && /^(Invoke-(WebRequest|RestMethod)|iwr|irm)$/i.test(x.w));
+  if (i < 0) throw new Error('no Invoke-WebRequest found');
+  // value after a parameter: a string, a word, or a @{ } block of "key"="value" pairs
+  const hdrs = () => {
+    const out = [];
+    for (i++; i < tok.length && tok[i].w !== '}'; i++) {
+      if (tok[i].s != null && tok[i + 1]?.w === '=' && tok[i + 2]) {
+        out.push([tok[i].s, tok[i + 2].s ?? tok[i + 2].w]);
+        i += 2;
+      }
+    }
+    return out;
+  };
+  for (i++; i < tok.length; i++) {
+    const t = tok[i];
+    if (t.s != null) { if (!o.url) o.url = t.s; continue; }
+    if (!/^-/.test(t.w)) continue;
+    const name = t.w.slice(1).toLowerCase();
+    const next = tok[i + 1];
+    if (name === 'headers' && next?.w === '@{') { i++; for (const [k, v] of hdrs()) if (!/^(authority|method|path|scheme)$/i.test(k)) o.headers.push(k + ': ' + v); continue; }
+    const v = next ? next.s ?? next.w : '';
+    if (name === 'uri') o.url = v;
+    else if (name === 'method') o.method = v.toUpperCase();
+    else if (name === 'body') o.data.push(v);
+    else if (name === 'contenttype') o.headers.push('Content-Type: ' + v);
+    else if (name === 'useragent') o.headers.push('User-Agent: ' + v);
+    else if (name === 'usebasicparsing' || name === 'skipcertificatecheck' || name === 'allowunencryptedauthentication') continue;
+    else if (next && !/^-/.test(next.w || '')) { /* unknown parameter with a value, skip the value */ }
+    else continue;
+    i++;
+  }
+  return buildReq(o);
+}
+
+// turn a fetch("url", { ... }) call (browser devtools "copy as fetch") into a litepost request
+function parseFetch(text) {
+  const src = text.trim();
+  const m = /^(?:await\s+)?fetch\s*\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)/.exec(src);
+  if (!m) throw new Error('no fetch call found');
+  const o = { method: '', url: m[1][0] === '"' ? JSON.parse(m[1]) : m[1].slice(1, -1), headers: [], data: [], form: [], user: '', get: false, head: false, json: false };
+  // the options object, found by matching braces outside of strings
+  const from = src.indexOf('{', m[0].length);
+  let opts = {};
+  if (from >= 0) {
+    let depth = 0, q = '', end = -1;
+    for (let i = from; i < src.length && end < 0; i++) {
+      const c = src[i];
+      if (q) { if (c === '\\') i++; else if (c === q) q = ''; }
+      else if (c === '"' || c === "'" || c === '`') q = c;
+      else if (c === '{') depth++;
+      else if (c === '}' && --depth === 0) end = i;
+    }
+    if (end < 0) throw new Error('fetch options are not closed');
+    try { opts = JSON.parse(src.slice(from, end + 1).replace(/,(\s*[}\]])/g, '$1')); } catch { throw new Error('fetch options are not valid JSON'); }
+  }
+  const hs = opts.headers && typeof opts.headers === 'object' ? opts.headers : {};
+  for (const [k, v] of Object.entries(hs)) o.headers.push(k + ': ' + v);
+  // referrer option becomes a Referer header unless one is already set
+  if (opts.referrer && !Object.keys(hs).some((k) => /^referer$/i.test(k))) o.headers.push('Referer: ' + opts.referrer);
+  if (opts.method) o.method = String(opts.method).toUpperCase();
+  if (typeof opts.body === 'string') o.data.push(opts.body);
+  return buildReq(o);
+}
+
+// read a pasted command, curl, powershell or fetch
+function parseRequest(text) {
+  const t = text.trim();
+  if (/^curl\b/i.test(t)) return parseCurl(t);
+  if (isFetch(t)) return parseFetch(t);
+  if (isPowerShell(t)) return parsePowerShell(t);
+  throw new Error('not a cURL, PowerShell or fetch command');
+}
+const isPowerShell = (t) => /^(\$\w+\s*=\s*New-Object|\$\w+\.\w+\s*=|Invoke-(WebRequest|RestMethod)\b|iwr\s|irm\s)/i.test(t.trim());
+const isFetch = (t) => /^(await\s+)?fetch\s*\(/.test(t.trim());
+const isRequestText = (t) => /^curl\s/i.test(t) || isFetch(t) || isPowerShell(t);
+const kindOf = (t) => (/^\s*curl\b/i.test(t) ? 'cURL' : isFetch(t) ? 'fetch' : 'PowerShell');
+
 // fill the editor from a parsed curl request
 function applyCurl(r) {
   // json bodies come in already formatted
@@ -2151,23 +2252,74 @@ function applyCurl(r) {
   toast('Request filled from cURL');
 }
 
+// color a curl command, one html string per line so line numbers can sit beside them
+function hlCurl(src) {
+  const lines = [''];
+  // add text with a class, split at line breaks so spans never cross lines
+  const emit = (cls, t) => t.split('\n').forEach((part, i) => {
+    if (i) lines.push('');
+    if (part) lines[lines.length - 1] += cls ? `<span class="${cls}">${escHtml(part)}</span>` : escHtml(part);
+  });
+  const re = /('[^']*'?|"(?:[\\`][\s\S]|[^"\\`])*"?)|(^|\s)(curl|fetch|Invoke-\w+|iwr|irm)(?=[\s(]|$)|(\s)(--?[A-Za-z][\w-]*)|([\\`]$)/gm;
+  let last = 0, m;
+  while ((m = re.exec(src))) {
+    emit('', src.slice(last, m.index));
+    if (m[1]) emit('js', m[1]);
+    else if (m[3]) { emit('', m[2]); emit('jb', m[3]); }
+    else if (m[5]) { emit('', m[4]); emit('jk', m[5]); }
+    else emit('jn', m[6]);
+    last = m.index + m[0].length;
+  }
+  emit('', src.slice(last));
+  return lines;
+}
+
 // popup to check a pasted curl command before importing it
 async function importCurl(text) {
-  const area = h('textarea', { class: 'curl-in', spellcheck: false, value: text });
+  const area = h('textarea', { class: 'curl-in wrap', spellcheck: false, value: text });
+  // colored layer with line numbers under the transparent textarea
+  const hl = h('div', { class: 'curl-hl wrap', 'aria-hidden': 'true' });
+  const box = h('div', { class: 'curl-box' }, hl, area);
+  const paint = () => {
+    hl.innerHTML = hlCurl(area.value).map((l, i) => `<div class="cl"><i>${i + 1}</i><span>${l || ' '}</span></div>`).join('');
+    // keep text width equal to the textarea when its scrollbar shows
+    hl.style.setProperty('--sb', area.offsetWidth - area.clientWidth + 'px');
+    hl.scrollTop = area.scrollTop;
+    hl.scrollLeft = area.scrollLeft;
+  };
+  area.addEventListener('scroll', () => { hl.scrollTop = area.scrollTop; hl.scrollLeft = area.scrollLeft; });
   const st = h('p', { class: 'curl-st' });
   let parsed = null;
+  // toolbar: clear, wrap long lines, copy
+  const tool = (name, title, fn) => h('button', { type: 'button', class: 'ib', title, 'data-ic': '1', onclick: fn }, icon(name, 15));
+  const bar = h('div', { class: 'curl-bar' }, h('span', { class: 'grow' }, 'cURL / PowerShell / fetch'),
+    tool('trash', 'Clear', () => { area.value = ''; area.dispatchEvent(new Event('input')); area.focus(); }),
+    tool('wrap', 'Wrap lines', (e) => {
+      const on = area.classList.toggle('wrap');
+      hl.classList.toggle('wrap', on);
+      area.wrap = on ? 'soft' : 'off';
+      e.currentTarget.classList.toggle('on', on);
+      paint();
+    }),
+    tool('copy', 'Copy', () => navigator.clipboard.writeText(area.value).then(() => toast('cURL copied'))));
+  bar.querySelector('[title="Wrap lines"]').classList.add('on');
   // parse on every edit, the import button only works for a valid command
   const check = (dlg) => {
-    try { parsed = parseCurl(area.value.trim()); } catch (e) { parsed = null; st.textContent = '✗ ' + e.message; }
-    if (parsed) st.textContent = `✓ Valid cURL: ${parsed.method} ${parsed.url}`;
+    try { parsed = parseRequest(area.value); } catch (e) { parsed = null; st.textContent = '✗ ' + e.message; }
+    if (parsed) st.textContent = `✓ Valid ${kindOf(area.value)}: ${parsed.method} ${parsed.url}`;
     st.className = 'curl-st ' + (parsed ? 'ok' : 'bad');
     const btn = dlg?.querySelector('.row-end button:last-child');
     if (btn) btn.disabled = !parsed;
   };
   const ok = await modal({
-    title: 'Import cURL', cls: 'curl', content: h('div', {}, area, st),
+    title: 'Import request', cls: 'curl', content: h('div', {}, bar, box, st),
     buttons: [{ label: 'Cancel', value: false, cancel: true }, { label: 'Import', value: true, cls: 'primary' }],
-    onOpen: (d) => { area.addEventListener('input', () => check(d)); check(d); d.querySelector('.row-end button:last-child').focus(); },
+    onOpen: (d) => {
+      area.addEventListener('input', () => { paint(); check(d); });
+      new ResizeObserver(paint).observe(area);
+      paint(); check(d);
+      d.querySelector('.row-end button:last-child').focus();
+    },
   });
   if (ok && parsed) applyCurl(parsed);
 }
@@ -2735,7 +2887,7 @@ function init() {
   // pasting a curl command fills the whole request
   $('#url').addEventListener('paste', (e) => {
     const t = (e.clipboardData?.getData('text') || '').trim();
-    if (/^curl\s/i.test(t)) { e.preventDefault(); importCurl(t); }
+    if (isRequestText(t)) { e.preventDefault(); importCurl(t); }
   });
   // hide or show the sidebar, remembered
   const setSide = (off) => {
