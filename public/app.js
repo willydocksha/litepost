@@ -2078,7 +2078,28 @@ function parseCurl(text) {
   return buildReq(o);
 }
 
-// turn collected request options into a litepost request, shared by curl and powershell
+// split a raw multipart/form-data body into form rows, null when it does not parse
+function parseMultipart(raw, ct) {
+  const b = /boundary=("?)([^;"\s]+)\1/i.exec(ct)?.[2];
+  if (!b) return null;
+  const rows = [];
+  for (const part of raw.split('--' + b)) {
+    // skip the empty preamble and the closing marker
+    if (!part.trim() || part.startsWith('--')) continue;
+    const body = part.replace(/^\r?\n/, '');
+    const cut = /\r?\n\r?\n/.exec(body);
+    if (!cut) continue;
+    const head = body.slice(0, cut.index);
+    const name = /name="([^"]*)"/i.exec(head)?.[1];
+    if (name == null) continue;
+    const file = /filename="([^"]*)"/i.exec(head)?.[1];
+    const value = body.slice(cut.index + cut[0].length).replace(/\r?\n$/, '');
+    rows.push(file != null ? { on: true, key: name, value: '', kind: 'file', fileName: file } : { on: true, key: name, value, kind: 'text' });
+  }
+  return rows.length ? rows : null;
+}
+
+// turn collected request options into a litepost request, shared by curl, powershell and fetch
 function buildReq(o) {
   if (!o.url) throw new Error('no url found');
 
@@ -2125,6 +2146,12 @@ function buildReq(o) {
     // the multipart boundary is set when sending
     const i = headers.findIndex((h) => /^content-type$/i.test(h.key));
     if (i >= 0) headers.splice(i, 1);
+  } else if (/multipart\/form-data/i.test(ct) && raw && parseMultipart(raw, ct)) {
+    // a pasted multipart body becomes editable form rows
+    body.type = 'multipart';
+    body.form = parseMultipart(raw, ct);
+    const i = headers.findIndex((h) => /^content-type$/i.test(h.key));
+    if (i >= 0) headers.splice(i, 1);
   } else if (raw) {
     const looksJson = /^\s*[\[{]/.test(raw);
     if (o.json || /json/i.test(ct) || (!ct && looksJson)) {
@@ -2153,7 +2180,7 @@ function parsePowerShell(text) {
   const src = text.replace(/`\r?\n/g, ' ');
   const o = { method: '', url: '', headers: [], data: [], form: [], user: '', get: false, head: false, json: false };
   // backtick escapes and doubled quotes inside double quoted strings
-  const unDq = (v) => v.replace(/`([\s\S])|""/g, (m, c) => (m === '""' ? '"' : c === 'n' ? '\n' : c === 't' ? '\t' : c === 'r' ? '\r' : c === '0' ? '\0' : c));
+  const unDq = (v) => v.replace(/`([\s\S])|""|\$\(\[char\](\d+)\)/g, (m, c, n) => (n ? String.fromCharCode(+n) : m === '""' ? '"' : c === 'n' ? '\n' : c === 't' ? '\t' : c === 'r' ? '\r' : c === '0' ? '\0' : c));
   const unSq = (v) => v.replace(/''/g, "'");
   // session user agent and cookies
   const strRe = String.raw`"(?:` + '`[\\s\\S]|""|[^"`])*"' + String.raw`|'(?:''|[^'])*'`;
@@ -2185,6 +2212,12 @@ function parsePowerShell(text) {
     const name = t.w.slice(1).toLowerCase();
     const next = tok[i + 1];
     if (name === 'headers' && next?.w === '@{') { i++; for (const [k, v] of hdrs()) if (!/^(authority|method|path|scheme)$/i.test(k)) o.headers.push(k + ': ' + v); continue; }
+    // a body wrapped in a call like ([System.Text.Encoding]::UTF8.GetBytes("...")) takes the first string inside
+    if (name === 'body' && next && next.s == null) {
+      let j = i + 1;
+      while (j < tok.length && j < i + 8 && tok[j].s == null) j++;
+      if (tok[j]?.s != null) { o.data.push(tok[j].s); i = j; continue; }
+    }
     const v = next ? next.s ?? next.w : '';
     if (name === 'uri') o.url = v;
     else if (name === 'method') o.method = v.toUpperCase();
