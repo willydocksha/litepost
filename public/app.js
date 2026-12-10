@@ -82,6 +82,7 @@ const ICONS = {
   folderPlus: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/>',
   folderOpen: '<path d="M3 8V6a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1"/><path d="M3.5 19.5 6 10h15.5L19 18.5a1.5 1.5 0 0 1-1.4 1H4.6a1 1 0 0 1-1.1-1z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
   collapse: '<path d="m7 11 5-5 5 5M7 18l5-5 5 5"/>',
   import: '<path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
   kebab: '<circle cx="12" cy="5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="19" r="1.3"/>',
@@ -251,6 +252,36 @@ function dropdown({ id, cls = '', options, value, onchange }) {
   btn.set = (v) => { val = v; paint(); };
   btn.setOptions(options);
   return btn;
+}
+
+// number field with − / + steppers in place of the native spinner, arrow keys still work
+function numInput({ value, min = 1, max = Infinity, step = 1, unit = '', onchange }) {
+  const input = h('input', { type: 'number', inputmode: 'numeric', min, step, value, ...(Number.isFinite(max) ? { max } : {}) });
+  const clamp = (v) => Math.min(max, Math.max(min, Math.round(v)));
+  const set = (v) => { input.value = clamp(v); onchange?.(+input.value); };
+  // typing reports clamped values, leaving the field fixes what is shown
+  input.addEventListener('input', () => { if (input.value !== '') onchange?.(clamp(+input.value)); });
+  input.addEventListener('blur', () => set(+input.value || min));
+  // a step button counts once on press and keeps counting while held, speeding up 10x every 20 repeats
+  const stepBtn = (dir, ic, title) => {
+    let t;
+    let n = 0;
+    const stop = () => { clearTimeout(t); clearInterval(t); };
+    const bump = () => {
+      const d = step * 10 ** Math.floor(n++ / 20);
+      // land on a multiple of the bigger step so the numbers stay round
+      const v = +input.value || 0;
+      set(d > step ? (dir > 0 ? Math.floor(v / d) + 1 : Math.ceil(v / d) - 1) * d : v + dir * d);
+    };
+    return h('button', {
+      type: 'button', class: 'num-step', title, tabIndex: -1,
+      onpointerdown: (e) => { e.preventDefault(); n = 0; bump(); t = setTimeout(() => (t = setInterval(bump, 60)), 400); },
+      onpointerup: stop, onpointerleave: stop, onpointercancel: stop,
+    }, icon(ic, 14));
+  };
+  return h('div', { class: 'num' }, stepBtn(-1, 'minus', 'Decrease'),
+    h('label', { class: 'num-val' }, input, unit ? h('span', { class: 'num-unit' }, unit) : null),
+    stepBtn(1, 'plus', 'Increase'));
 }
 
 // generic modal, resolves with the value of the clicked button
@@ -1150,16 +1181,16 @@ async function stressDialog() {
   const cfg = { mode: 'count', total: 100, duration: 10, concurrency: 10, timeout: 10, ...stressCfg };
 
   // settings
-  const num = (key, label, unit) => h('label', { class: 'st-f' }, h('span', {}, label),
-    h('span', { class: 'st-in' }, h('input', { type: 'number', min: 1, value: cfg[key], oninput: (e) => (cfg[key] = +e.target.value) }), unit ? h('em', {}, unit) : null));
-  const fTotal = num('total', 'Requests');
-  const fDur = num('duration', 'Duration', 's');
+  const num = (key, label, max, unit) => h('div', { class: 'st-f' }, h('span', {}, label),
+    numInput({ value: cfg[key], max, unit, onchange: (v) => (cfg[key] = v) }));
+  const fTotal = num('total', 'Requests', 20000);
+  const fDur = num('duration', 'Duration', 300, 's');
   const paintMode = () => { fTotal.hidden = cfg.mode !== 'count'; fDur.hidden = cfg.mode === 'count'; };
   const mode = dropdown({ cls: 'st-mode', options: [{ value: 'count', label: 'Fixed number of requests' }, { value: 'duration', label: 'Keep going for a duration' }], value: cfg.mode, onchange: (v) => { cfg.mode = v; paintMode(); } });
   paintMode();
   const form = h('div', { class: 'st-form' },
     h('label', { class: 'st-f st-wide' }, h('span', {}, 'Run'), mode), fTotal, fDur,
-    num('concurrency', 'Parallel'), num('timeout', 'Timeout', 's'));
+    num('concurrency', 'Parallel', 200), num('timeout', 'Timeout', 60, 's'));
 
   // live results
   const tiles = {};
@@ -1274,13 +1305,12 @@ const TOUR = [
   { sel: '#side .toolbar', title: 'Toolbar', body: 'New request, new folder, collapse all folders, and import or export (Postman, Insomnia, Hoppscotch or Litepost files).' },
   { sel: '#side-body', title: 'Your requests', body: ['Click to open. Use the ⋮ menu to rename, delete or export. Drag rows onto a folder to move them, ', kbd(MOD), '-click or ', kbd('Shift'), '-click to select several. Folders can carry auth and headers that their requests inherit.'] },
   { sel: '#tabbar', title: 'Open tabs', body: 'Every open request is a tab. A dot means unsaved changes. Middle-click a tab to close it.' },
-  { sel: '.topbar header', title: 'Environments', body: ['Pick the active environment here, edit values with Manage envs. Write ', kbd('{{name}}'), ' or ', kbd('<<name>>'), ' in the url, headers or body to use a variable.'] },
+  { sel: '.env-group', title: 'Environments', body: ['Pick the active environment here, edit values with Manage. Write ', kbd('{{name}}'), ' or ', kbd('<<name>>'), ' in the url, headers or body to use a variable.'] },
   { sel: '#method', title: 'Method', body: 'GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS.' },
   { sel: '.urlwrap', title: 'URL', body: 'Variables turn green when the active environment has them, red when not. Hover one to see its value. Paste a cURL, fetch or PowerShell command here to fill the whole request.' },
   { sel: '#send', title: 'Send', body: ['Sends the request and records it in history. Shortcut: ', kbd(MOD + '+Enter'), '.'] },
   { sel: '#save', title: 'Save', body: ['Saves the request into a folder. Shortcut: ', kbd(MOD + '+S'), '.'] },
-  { sel: '#curl', title: 'Copy as cURL', body: 'Copies the request, variables filled in, as a cURL command.' },
-  { sel: '#stress', title: 'Stress test', body: 'Fires this request many times in parallel and shows requests per second, latency percentiles and errors live. Only test servers you own.' },
+  { sel: '.tools', title: 'Tools', body: 'Copy the request as a cURL command (variables filled in), or stress test it: fire it many times in parallel and watch requests per second, latency percentiles and errors live. Only stress test servers you own.' },
   { sel: '#req-panel', title: 'Request details', body: ['Params, headers, body and auth. Click the active tab to fold the panel, drag the line below it to resize. In a JSON body, ', kbd(MOD + '+Shift+F'), ' formats it.'] },
   { sel: '.panel.resp', title: 'Response', body: 'Status, time and size, the body (pretty JSON or raw, HTML as a preview), headers and the request that was actually sent.' },
   { sel: '#acct', when: () => state.teams, title: 'Your account', body: 'Change your password or sign out.' },
@@ -3244,6 +3274,7 @@ function init() {
     id: 'env', cls: 'env-dd', options: [{ value: '', label: 'No environment' }], value: '',
     onchange: async (v) => { state.env.active = v; paintUrl(); await put('/api/env', state.env); },
   }));
+  $('#env').prepend(icon('env', 15));
   // workspace switcher button
   const wsBtn = h('button', { type: 'button', class: 'dd ws-dd', id: 'ws-btn', onclick: () => wsMenu(wsBtn) }, h('span', { class: 'dd-label' }, 'Workspace'), icon('chevron', 15));
   $('#ws-slot').replaceWith(wsBtn);

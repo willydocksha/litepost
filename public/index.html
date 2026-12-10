@@ -62,12 +62,12 @@
     <div class="topbar">
       <button id="side-toggle" class="ib" title="Show sidebar (Cmd/Ctrl+B)"><i data-i="sidebar"></i></button>
       <div id="tabbar"></div>
-      <header>
-        <span class="envlabel">Environment</span>
+      <!-- environment picker and editor as one control -->
+      <header class="env-group" title="Active environment">
         <span id="env-slot"></span>
-        <button id="env-edit">Manage envs</button>
+        <button id="env-edit" title="Manage environments"><i data-i="edit"></i><span class="t">Manage</span></button>
       </header>
-      <button id="tour" class="ib" title="Tutorial: a quick tour of the app"><i data-i="help"></i></button>
+      <button id="tour" class="sq" title="Tutorial: a quick tour of the app"><i data-i="help"></i></button>
     </div>
 
     <!-- history page, shown instead of the editor -->
@@ -79,8 +79,11 @@
       <div class="urlwrap"><div id="url-hl" aria-hidden="true"></div><input id="url" placeholder="https://api.example.com/path or {{baseUrl}}/path" spellcheck="false" autocomplete="off"></div>
       <button id="send" class="primary">Send</button>
       <button id="save">Save</button>
-      <button id="curl" title="copy as cURL">cURL</button>
-      <button id="stress" title="Stress test: send this request many times in parallel">Stress</button>
+      <!-- secondary tools, icon only with tooltips -->
+      <div class="tools">
+        <button id="curl" title="Copy as cURL"><i data-i="terminal"></i></button>
+        <button id="stress" title="Stress test: send this request many times in parallel"><i data-i="bolt"></i></button>
+      </div>
     </div>
 
     <!-- resolved url, only shown when the url uses variables -->
