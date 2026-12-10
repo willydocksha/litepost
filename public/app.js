@@ -104,6 +104,8 @@ const ICONS = {
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2.3-2.5 4"/><path d="M12 17.2h.01"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
   env: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
 };
 const svg = (n, size = 17) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
@@ -117,7 +119,7 @@ const emptyState = (ic, title, hint) =>
 
 // label to icon, applied to every button and menu row that does not have an icon yet
 const BTN_ICONS = [
-  [/^send$/i, 'send'], [/^save\b/i, 'save'], [/^curl$/i, 'terminal'], [/^manage envs$/i, 'env'],
+  [/^send$/i, 'send'], [/^save\b/i, 'save'], [/^curl$/i, 'terminal'], [/^stress$/i, 'bolt'], [/^manage envs$/i, 'env'],
   [/^\+\s*(variable|environment)/i, 'plus'], [/^import\b/i, 'import'], [/^export\b/i, 'export'],
   [/^(cancel|close)$/i, 'close'], [/^(delete|clear all|remove)\b/i, 'trash'],
   [/^(create|add|invite|new workspace)\b/i, 'plus'], [/^(ok|yes|done|apply|rename)\b/i, 'check'],
@@ -1084,6 +1086,298 @@ function copyCurl() {
   if (o.body) cmd += ` \\\n  --data-raw ${q(o.body)}`;
   (o.multipart || []).forEach((f) => (cmd += ` \\\n  -F ${q(f.key + '=' + (f.file ? '@' + f.file.name : f.fileName ? '@' + f.fileName : f.value))}`));
   navigator.clipboard.writeText(cmd).then(() => toast('cURL copied'));
+}
+
+// ---------- stress test ----------
+
+// last used settings, remembered
+const stressCfg = (() => { try { return JSON.parse(localStorage.getItem('lp.stress')) || {}; } catch { return {}; } })();
+const ms = (v) => (v == null ? '–' : v >= 1000 ? (v / 1000).toFixed(2) + ' s' : (v < 10 ? v.toFixed(1) : Math.round(v)) + ' ms');
+
+// small single-series line chart with a hover readout, one per measure (never two scales on one chart)
+function sparkline(title, fmt) {
+  const W = 300, H = 64;
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+  const dot = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('preserveAspectRatio', 'none');
+  // vertical crosshair, a circle would stretch with the non-uniform scale
+  dot.setAttribute('y1', 0);
+  dot.setAttribute('y2', H);
+  dot.style.display = 'none';
+  svg.append(line, dot);
+  const read = h('span', { class: 'sp-read' });
+  const box = h('div', { class: 'sp' }, h('div', { class: 'sp-head' }, h('span', {}, title), read), svg);
+  let pts = [];
+  // y scale starts at zero, x spans the samples
+  const xy = (i, v, top) => [pts.length > 1 ? (i / (pts.length - 1)) * W : W / 2, H - 4 - (v / (top || 1)) * (H - 10)];
+  const draw = () => {
+    const top = Math.max(...pts.map((p) => p.v), 0);
+    line.setAttribute('points', pts.map((p, i) => xy(i, p.v, top).join(',')).join(' '));
+    const last = pts[pts.length - 1];
+    read.textContent = last ? fmt(last.v) : '';
+  };
+  // hover shows the value at the nearest sample
+  svg.addEventListener('mousemove', (e) => {
+    if (!pts.length) return;
+    const r = svg.getBoundingClientRect();
+    const i = Math.round(((e.clientX - r.left) / r.width) * (pts.length - 1));
+    const p = pts[Math.max(0, Math.min(pts.length - 1, i))];
+    const [x] = xy(pts.indexOf(p), p.v, 1);
+    dot.setAttribute('x1', x);
+    dot.setAttribute('x2', x);
+    dot.style.display = '';
+    read.textContent = `${fmt(p.v)} at ${(p.t / 1000).toFixed(1)} s`;
+  });
+  svg.addEventListener('mouseleave', () => { dot.style.display = 'none'; draw(); });
+  box.push = (t, v) => { if (v != null) { pts.push({ t, v }); draw(); } };
+  box.reset = () => { pts = []; draw(); };
+  return box;
+}
+
+// dialog: settings, start/stop, live numbers and charts
+async function stressDialog() {
+  const out = build();
+  if (!out.url) return toast('Enter a URL first');
+  if (out.missing.length) return tell(`Unresolved variables: ${out.missing.join(', ')}. Pick an environment or define them first.`, 'Stress test');
+  if (out.lostFiles.length) return tell(`Choose the file again for: ${out.lostFiles.join(', ')}.`, 'Stress test');
+  // the litepost server fires the requests, a hosted one cannot reach this machine
+  if (isLocalUrl(out.url) && !isLocalUrl(location.href)) {
+    return tell('This URL points at your own machine, which this hosted Litepost cannot reach. Run Litepost locally (npm start) to stress test a local server.', 'Stress test');
+  }
+  const { missing, lostFiles, ...req } = out;
+  const cfg = { mode: 'count', total: 100, duration: 10, concurrency: 10, timeout: 10, ...stressCfg };
+
+  // settings
+  const num = (key, label, unit) => h('label', { class: 'st-f' }, h('span', {}, label),
+    h('span', { class: 'st-in' }, h('input', { type: 'number', min: 1, value: cfg[key], oninput: (e) => (cfg[key] = +e.target.value) }), unit ? h('em', {}, unit) : null));
+  const fTotal = num('total', 'Requests');
+  const fDur = num('duration', 'Duration', 's');
+  const paintMode = () => { fTotal.hidden = cfg.mode !== 'count'; fDur.hidden = cfg.mode === 'count'; };
+  const mode = dropdown({ cls: 'st-mode', options: [{ value: 'count', label: 'Fixed number of requests' }, { value: 'duration', label: 'Keep going for a duration' }], value: cfg.mode, onchange: (v) => { cfg.mode = v; paintMode(); } });
+  paintMode();
+  const form = h('div', { class: 'st-form' },
+    h('label', { class: 'st-f st-wide' }, h('span', {}, 'Run'), mode), fTotal, fDur,
+    num('concurrency', 'Parallel'), num('timeout', 'Timeout', 's'));
+
+  // live results
+  const tiles = {};
+  const tile = (k, label) => h('div', { class: 'st-tile' }, h('span', {}, label), (tiles[k] = h('b', {}, '–')));
+  const bar = h('div', { class: 'st-bar' }, h('i'));
+  const status = h('div', { class: 'st-status' }, 'Ready');
+  const codes = h('div', { class: 'st-codes' });
+  const errs = h('div', { class: 'st-errs' });
+  const rpsChart = sparkline('Requests per second', (v) => v.toFixed(0) + ' req/s');
+  const latChart = sparkline('Average latency', ms);
+  const results = h('div', { class: 'st-res' },
+    h('div', { class: 'st-tiles' }, tile('done', 'Sent'), tile('ok', 'OK'), tile('fail', 'Failed'), tile('rps', 'Req/s')),
+    h('div', { class: 'st-tiles' }, tile('p50', 'p50'), tile('p95', 'p95'), tile('p99', 'p99'), tile('max', 'Max')),
+    h('div', { class: 'st-charts' }, rpsChart, latChart), codes, errs);
+
+  const paint = (d) => {
+    tiles.done.textContent = d.done;
+    tiles.ok.textContent = d.ok;
+    tiles.fail.textContent = d.fail;
+    tiles.fail.classList.toggle('bad', d.fail > 0);
+    tiles.rps.textContent = d.rps.toFixed(0);
+    for (const k of ['p50', 'p95', 'p99', 'max']) tiles[k].textContent = ms(d.lat?.[k]);
+    codes.replaceChildren(...Object.entries(d.codes).map(([c, n]) => h('span', { class: 'pill s' + c[0] }, `${c} × ${n}`)));
+    errs.replaceChildren(...Object.entries(d.errors).map(([m, n]) => h('div', {}, `${m} × ${n}`)));
+    // progress against the planned size of the run
+    const frac = cfg.mode === 'count' ? d.done / cfg.total : d.elapsed / (cfg.duration * 1000);
+    bar.firstChild.style.width = Math.min(100, frac * 100) + '%';
+  };
+
+  // start and stop
+  let ctl = null;
+  const startBtn = h('button', { class: 'primary', onclick: () => (ctl ? ctl.abort() : run()) }, 'Start');
+  const setRunning = (on) => {
+    startBtn.textContent = on ? 'Stop' : 'Start';
+    startBtn.className = on ? 'danger-btn' : 'primary';
+    form.querySelectorAll('input, button').forEach((x) => (x.disabled = on));
+  };
+  async function run() {
+    try { localStorage.setItem('lp.stress', JSON.stringify(cfg)); } catch { /* storage blocked */ }
+    Object.assign(stressCfg, cfg);
+    ctl = new AbortController();
+    setRunning(true);
+    rpsChart.reset();
+    latChart.reset();
+    status.textContent = 'Running…';
+    status.className = 'st-status';
+    let last = null;
+    try {
+      const r = await fetch('/api/stress', {
+        method: 'POST', signal: ctl.signal,
+        headers: { 'Content-Type': 'application/json', 'X-Workspace': state.ws },
+        body: JSON.stringify({ ...req, ...cfg }, stripFile),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'stress test failed (' + r.status + ')');
+      // ndjson stream: one progress object per line
+      const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buf = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += value;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i);
+          buf = buf.slice(i + 1);
+          if (!line) continue;
+          last = JSON.parse(line);
+          paint(last);
+          if (!last.final) { rpsChart.push(last.elapsed, last.rps); latChart.push(last.elapsed, last.winAvg); }
+        }
+      }
+      status.textContent = !last ? 'No result' : last.reason === 'time limit'
+        ? `Stopped at the host time limit after ${(last.elapsed / 1000).toFixed(1)} s`
+        : `Done: ${last.done} requests in ${(last.elapsed / 1000).toFixed(1)} s, avg ${ms(last.lat?.avg)}`;
+    } catch (e) {
+      if (e.name === 'AbortError') status.textContent = last ? `Stopped after ${last.done} requests` : 'Stopped';
+      else { status.textContent = e.message; status.className = 'st-status bad'; }
+    } finally {
+      ctl = null;
+      setRunning(false);
+    }
+  }
+
+  // dialog shell
+  const dlg = h('dialog', { class: 'modal stress' });
+  const close = () => { ctl?.abort(); dlg.close(); dlg.remove(); };
+  dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  dlg.append(
+    h('div', { class: 'modal-title' }, 'Stress test'),
+    h('div', { class: 'st-target' }, h('span', { class: 'm ' + req.method }, req.method), h('span', {}, req.url)),
+    form,
+    h('p', { class: 'modal-hint' }, 'Requests are fired by the Litepost server and are not saved to history. Only test servers you own or are allowed to load test.'),
+    bar, status, results,
+    h('div', { class: 'row-end' }, h('button', { onclick: close }, 'Close'), startBtn));
+  document.body.append(dlg);
+  dlg.showModal();
+  startBtn.focus();
+}
+
+// ---------- guided tour ----------
+
+// keyboard key chip used in tour texts
+const kbd = (t) => h('kbd', {}, t);
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
+
+// tour steps: what to highlight and what to say, steps whose target is missing are skipped
+const TOUR = [
+  { title: 'Welcome to Litepost', body: ['A quick tour of the app. Use ', kbd('→'), ' / ', kbd('←'), ' or the buttons to move, ', kbd('Esc'), ' to leave. You can start it again any time from the ? button.'] },
+  { sel: '#ws-btn', title: 'Workspaces', body: 'One workspace per project, each with its own collections, environments and history. Switch, create, rename or manage members from here.' },
+  { sel: '.side-tabs', title: 'Collections and history', body: 'Collections hold your saved requests. History lists the latest 100 requests you sent, with their responses.' },
+  { sel: '#q', title: 'Search', body: 'Find a saved request by name, url or folder.' },
+  { sel: '#side .toolbar', title: 'Toolbar', body: 'New request, new folder, collapse all folders, and import or export (Postman, Insomnia, Hoppscotch or Litepost files).' },
+  { sel: '#side-body', title: 'Your requests', body: ['Click to open. Use the ⋮ menu to rename, delete or export. Drag rows onto a folder to move them, ', kbd(MOD), '-click or ', kbd('Shift'), '-click to select several. Folders can carry auth and headers that their requests inherit.'] },
+  { sel: '#tabbar', title: 'Open tabs', body: 'Every open request is a tab. A dot means unsaved changes. Middle-click a tab to close it.' },
+  { sel: '.topbar header', title: 'Environments', body: ['Pick the active environment here, edit values with Manage envs. Write ', kbd('{{name}}'), ' or ', kbd('<<name>>'), ' in the url, headers or body to use a variable.'] },
+  { sel: '#method', title: 'Method', body: 'GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS.' },
+  { sel: '.urlwrap', title: 'URL', body: 'Variables turn green when the active environment has them, red when not. Hover one to see its value. Paste a cURL, fetch or PowerShell command here to fill the whole request.' },
+  { sel: '#send', title: 'Send', body: ['Sends the request and records it in history. Shortcut: ', kbd(MOD + '+Enter'), '.'] },
+  { sel: '#save', title: 'Save', body: ['Saves the request into a folder. Shortcut: ', kbd(MOD + '+S'), '.'] },
+  { sel: '#curl', title: 'Copy as cURL', body: 'Copies the request, variables filled in, as a cURL command.' },
+  { sel: '#stress', title: 'Stress test', body: 'Fires this request many times in parallel and shows requests per second, latency percentiles and errors live. Only test servers you own.' },
+  { sel: '#req-panel', title: 'Request details', body: ['Params, headers, body and auth. Click the active tab to fold the panel, drag the line below it to resize. In a JSON body, ', kbd(MOD + '+Shift+F'), ' formats it.'] },
+  { sel: '.panel.resp', title: 'Response', body: 'Status, time and size, the body (pretty JSON or raw, HTML as a preview), headers and the request that was actually sent.' },
+  { sel: '#acct', when: () => state.teams, title: 'Your account', body: 'Change your password or sign out.' },
+  { sel: '#side-close', title: 'More room', body: ['Hide the sidebar with ', kbd(MOD + '+B'), ', move it to the other side with the arrows next to it, or drag its edge to resize.'] },
+  { sel: '#tour', title: 'That is it', body: 'Click ? whenever you want this tour again.' },
+];
+
+// visible element for a step, null when it is not on screen
+const tourTarget = (s) => {
+  const el = s.sel ? document.querySelector(s.sel) : null;
+  return el && el.getClientRects().length ? el : null;
+};
+
+// run the tour: dim the page, cut a hole around the target, explain it in a card next to it
+function tour() {
+  if (document.querySelector('dialog[open], .tour-pop')) return;
+  closePopup();
+  if (state.histPage) activate(state.tab);
+  // the sidebar steps need it on screen, it goes back to how it was afterwards
+  const sideWasOff = document.body.classList.contains('side-off');
+  document.body.classList.remove('side-off');
+  const steps = TOUR.filter((s) => (!s.when || s.when()) && (!s.sel || tourTarget(s)));
+  let i = 0;
+  const block = h('div', { class: 'tour-block' });
+  const spot = h('div', { class: 'tour-spot' });
+  const pop = h('div', { class: 'tour-pop', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Tutorial' });
+  document.body.append(block, spot, pop);
+
+  // place the hole and the card, card below, above, beside or inside the target, whichever fits
+  const place = () => {
+    const el = tourTarget(steps[i]);
+    const pw = pop.offsetWidth, ph = pop.offsetHeight, gap = 12, pad = 6;
+    const clampX = (x) => Math.min(Math.max(12, x), innerWidth - pw - 12);
+    const clampY = (y) => Math.min(Math.max(12, y), innerHeight - ph - 12);
+    if (!el) {
+      spot.classList.add('none');
+      pop.style.left = (innerWidth - pw) / 2 + 'px';
+      pop.style.top = (innerHeight - ph) / 2 + 'px';
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    spot.classList.remove('none');
+    Object.assign(spot.style, { left: r.left - pad + 'px', top: r.top - pad + 'px', width: r.width + pad * 2 + 'px', height: r.height + pad * 2 + 'px' });
+    let x, y;
+    if (r.bottom + pad + gap + ph <= innerHeight) [x, y] = [clampX(r.left), r.bottom + pad + gap];
+    else if (r.top - pad - gap - ph >= 0) [x, y] = [clampX(r.left), r.top - pad - gap - ph];
+    else if (r.right + pad + gap + pw <= innerWidth) [x, y] = [r.right + pad + gap, clampY(r.top)];
+    else if (r.left - pad - gap - pw >= 0) [x, y] = [r.left - pad - gap - pw, clampY(r.top)];
+    else [x, y] = [clampX(r.left + (r.width - pw) / 2), clampY(r.bottom - ph - 16)];
+    pop.style.left = x + 'px';
+    pop.style.top = y + 'px';
+  };
+
+  // draw one step
+  const show = (n) => {
+    i = n;
+    const s = steps[i];
+    const last = i === steps.length - 1;
+    tourTarget(s)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    pop.replaceChildren(
+      h('div', { class: 'tour-step' }, `${i + 1} of ${steps.length}`),
+      h('div', { class: 'tour-title' }, s.title),
+      h('p', { class: 'tour-body' }, ...[s.body].flat()),
+      h('div', { class: 'tour-foot' },
+        h('div', { class: 'tour-dots' }, steps.map((_, j) => h('i', { class: j === i ? 'on' : '' }))),
+        last ? null : h('button', { class: 'ghost', onclick: end }, 'Skip'),
+        h('button', { disabled: i === 0, onclick: () => show(i - 1) }, 'Back'),
+        h('button', { class: 'primary', onclick: () => (last ? end() : show(i + 1)) }, last ? 'Finish' : 'Next')));
+    place();
+    pop.querySelector('.primary').focus({ preventScroll: true });
+  };
+
+  // keyboard: arrows and enter move, escape leaves
+  const onKey = (e) => {
+    if (e.key === 'Escape') end();
+    else if (e.key === 'ArrowRight' || (e.key === 'Enter' && e.target === document.body)) i < steps.length - 1 ? show(i + 1) : end();
+    else if (e.key === 'ArrowLeft' && i > 0) show(i - 1);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  function end() {
+    block.remove();
+    spot.remove();
+    pop.remove();
+    document.removeEventListener('keydown', onKey, true);
+    removeEventListener('resize', place);
+    if (sideWasOff) document.body.classList.add('side-off');
+    // the ? button stops pointing at itself once the tour was seen
+    $('#tour').classList.remove('tour-new');
+    try { localStorage.setItem('lp.tour', '1'); } catch { /* storage blocked */ }
+  }
+  // clicking the dimmed page also moves on
+  block.onclick = () => (i < steps.length - 1 ? show(i + 1) : end());
+  document.addEventListener('keydown', onKey, true);
+  addEventListener('resize', place);
+  show(0);
 }
 
 // ---------- open, save, delete ----------
@@ -2749,6 +3043,7 @@ function applyRole() {
   const lbl = $('#send').lastChild;
   if (lbl && lbl.nodeType === 3) lbl.textContent = sending ? 'Sending…' : 'Send';
   $('#save').disabled = ro;
+  $('#stress').disabled = ro;
   $('#send').title = $('#save').title = ro ? 'Viewers cannot change or send' : '';
 }
 
@@ -2977,6 +3272,10 @@ function init() {
   document.addEventListener('input', refreshTabs);
   $('#save').onclick = save;
   $('#curl').onclick = copyCurl;
+  $('#stress').onclick = stressDialog;
+  // tutorial button, marked until the tour was seen once
+  $('#tour').onclick = tour;
+  try { $('#tour').classList.toggle('tour-new', !localStorage.getItem('lp.tour')); } catch { /* storage blocked */ }
   $('#new').onclick = () => open(null, newReq());
   $('#newfolder').onclick = () => newFolder();
   document.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => { if (b.dataset.side === 'hist') return showHistory(); if (state.histPage) { hideHistory(); activate(state.tab); } }));

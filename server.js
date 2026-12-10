@@ -76,29 +76,34 @@ async function currentUser(req) {
 
 // ---------- sending requests ----------
 
+// fetch options for an outgoing request, built fresh each time (a form body can only be sent once)
+function fetchInit(r, signal) {
+  const init = { method: r.method, headers: { ...(r.headers || {}) }, signal, redirect: 'follow' };
+  if (!['GET', 'HEAD'].includes(r.method)) {
+    if (r.multipart) {
+      // multipart: let fetch set the boundary itself
+      const fd = new FormData();
+      r.multipart.forEach((f) => {
+        // file rows carry base64 data from the browser
+        if (f.file?.data) fd.append(f.key, new Blob([Buffer.from(f.file.data, 'base64')], { type: f.file.type || 'application/octet-stream' }), f.file.name || 'file');
+        else fd.append(f.key, f.value ?? '');
+      });
+      init.body = fd;
+      for (const k of Object.keys(init.headers)) if (k.toLowerCase() === 'content-type') delete init.headers[k];
+    } else if (r.body) {
+      init.body = r.body;
+    }
+  }
+  return init;
+}
+
 // perform the outgoing http request
 async function doSend(r) {
   const started = Date.now();
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), (r.timeout || 30) * 1000);
   try {
-    const init = { method: r.method, headers: r.headers || {}, signal: ctl.signal, redirect: 'follow' };
-    if (!['GET', 'HEAD'].includes(r.method)) {
-      if (r.multipart) {
-        // multipart: let fetch set the boundary itself
-        const fd = new FormData();
-        r.multipart.forEach((f) => {
-          // file rows carry base64 data from the browser
-          if (f.file?.data) fd.append(f.key, new Blob([Buffer.from(f.file.data, 'base64')], { type: f.file.type || 'application/octet-stream' }), f.file.name || 'file');
-          else fd.append(f.key, f.value ?? '');
-        });
-        init.body = fd;
-        for (const k of Object.keys(init.headers)) if (k.toLowerCase() === 'content-type') delete init.headers[k];
-      } else if (r.body) {
-        init.body = r.body;
-      }
-    }
-    const res = await fetch(r.url, init);
+    const res = await fetch(r.url, fetchInit(r, ctl.signal));
     // read the body in chunks and stop at the cap, a huge download never sits in memory whole
     const chunks = [];
     let n = 0;
@@ -132,6 +137,115 @@ async function doSend(r) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// ---------- stress test ----------
+
+// limits keep a run inside the host's time budget (vercel stops functions at 60 s)
+const STRESS = process.env.VERCEL
+  ? { concurrency: 50, total: 2000, duration: 45, timeout: 10, wall: 55e3 }
+  : { concurrency: 200, total: 20000, duration: 300, timeout: 60, wall: Infinity };
+const clampInt = (v, lo, hi, def) => Math.min(hi, Math.max(lo, Math.round(Number(v)) || def));
+
+// latency histogram: 1 ms buckets below 1 s, 10 ms buckets up to 2 minutes, constant memory for any run length
+const LAT_BUCKETS = 1000 + 11900;
+const bucketOf = (ms) => (ms < 1000 ? Math.floor(ms) : Math.min(LAT_BUCKETS - 1, 1000 + Math.floor((ms - 1000) / 10)));
+const bucketMs = (i) => (i < 1000 ? i : 1000 + (i - 1000) * 10);
+
+// fire the request repeatedly with n parallel workers, stream progress as ndjson lines
+async function stressRoute(req, res, r) {
+  if (!/^https?:\/\//i.test(String(r.url || ''))) throw httpError(400, 'enter a full http or https url');
+  const conc = clampInt(r.concurrency, 1, STRESS.concurrency, 10);
+  const byTime = r.mode === 'duration';
+  const total = clampInt(r.total, 1, STRESS.total, 100);
+  const duration = clampInt(r.duration, 1, STRESS.duration, 10) * 1000;
+  const timeout = clampInt(r.timeout, 1, STRESS.timeout, 10) * 1000;
+
+  res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+  const run = new AbortController();
+  let reason = '';
+  // the browser closed the stream (stop button): stop firing
+  res.on('close', () => { reason ||= 'stopped'; run.abort(); });
+  // hard stop before the host kills the function
+  const wall = Number.isFinite(STRESS.wall) ? setTimeout(() => { reason ||= 'time limit'; run.abort(); }, STRESS.wall) : null;
+
+  // counters for the whole run and for the current progress window
+  const hist = new Uint32Array(LAT_BUCKETS);
+  const codes = {};
+  const errors = {};
+  let issued = 0, ok = 0, fail = 0, bytes = 0, sum = 0, min = Infinity, max = 0;
+  let winN = 0, winSum = 0, winDone = 0;
+  const started = Date.now();
+  const end = started + duration;
+  const more = () => !run.signal.aborted && (byTime ? Date.now() < end : issued < total);
+
+  // one request, timed until the body is fully read
+  async function one() {
+    const ctl = new AbortController();
+    const stop = () => ctl.abort();
+    run.signal.addEventListener('abort', stop, { once: true });
+    const timer = setTimeout(stop, timeout);
+    const t0 = performance.now();
+    try {
+      const resp = await fetch(r.url, fetchInit(r, ctl.signal));
+      if (resp.body) for await (const c of resp.body) bytes += c.length;
+      const ms = performance.now() - t0;
+      hist[bucketOf(ms)]++;
+      sum += ms; winSum += ms; winN++;
+      if (ms < min) min = ms;
+      if (ms > max) max = ms;
+      codes[resp.status] = (codes[resp.status] || 0) + 1;
+      if (resp.status < 400) ok++;
+      else fail++;
+      winDone++;
+    } catch (e) {
+      // requests cut by a stop are not counted
+      if (run.signal.aborted) return;
+      fail++;
+      winDone++;
+      const msg = ctl.signal.aborted ? 'timeout' : e.cause?.code || e.cause?.message || e.message;
+      errors[msg] = (errors[msg] || 0) + 1;
+    } finally {
+      clearTimeout(timer);
+      run.signal.removeEventListener('abort', stop);
+    }
+  }
+
+  // percentile from the histogram
+  const pct = (n, p) => {
+    const want = Math.ceil((p / 100) * n);
+    let seen = 0;
+    for (let i = 0; i < LAT_BUCKETS; i++) if ((seen += hist[i]) >= want) return bucketMs(i);
+    return 0;
+  };
+  // progress line: totals so far plus the rate and latency of the last window
+  let winAt = started;
+  const snapshot = (final) => {
+    const now = Date.now();
+    const timed = Object.values(codes).reduce((a, b) => a + b, 0);
+    const line = {
+      elapsed: now - started, done: ok + fail, ok, fail, bytes, codes, errors,
+      rps: (winDone * 1000) / Math.max(1, now - winAt), winAvg: winN ? winSum / winN : null,
+      lat: timed ? { min, avg: sum / timed, p50: pct(timed, 50), p90: pct(timed, 90), p95: pct(timed, 95), p99: pct(timed, 99), max } : null,
+    };
+    if (final) Object.assign(line, { final: true, reason, rps: ((ok + fail) * 1000) / Math.max(1, now - started) });
+    winAt = now; winN = 0; winSum = 0; winDone = 0;
+    if (!res.destroyed) res.write(JSON.stringify(line) + '\n');
+  };
+  const tick = setInterval(() => snapshot(false), 500);
+  try {
+    await Promise.all(Array.from({ length: conc }, async () => {
+      while (more()) {
+        issued++;
+        await one();
+      }
+    }));
+  } finally {
+    clearInterval(tick);
+    clearTimeout(wall);
+  }
+  snapshot(true);
+  res.end();
 }
 
 // ---------- http plumbing ----------
@@ -439,6 +553,11 @@ async function api(req, res, url) {
       console.error('history write failed:', e.message);
     }
     return json(res, 200, out);
+  }
+  // stress test, streamed, nothing goes to history
+  if (pathname === '/api/stress' && m === 'POST') {
+    must(role, 'editor');
+    return stressRoute(req, res, await readBody(req));
   }
   json(res, 404, { error: 'not found' });
 }

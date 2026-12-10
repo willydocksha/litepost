@@ -125,6 +125,14 @@ Every tool that changes data defaults to `dry_run: true` and only previews. The 
 - Pretty printed JSON, raw headers, and the request that was actually sent
 - Copy body
 
+### Stress test
+- Press **Stress** next to cURL to fire the current request many times in parallel
+- Run a fixed number of requests or keep going for a duration, with parallel workers and a per-request timeout
+- Live sent / ok / failed counts, requests per second, p50 / p95 / p99 / max latency, status codes and errors, plus small charts of rate and latency
+- Requests are fired by the Litepost server and are not saved to history; viewers cannot run it
+- Limits: 200 parallel, 20,000 requests or 300 s when self-hosted; 50 parallel, 2,000 requests or 45 s on Vercel (functions stop at 60 s)
+- Only test servers you own or are allowed to load test
+
 ### History
 - Every sent request is stored locally in `workspace/.history.json` (latest 100)
 - Each entry keeps url, method, headers, body, status code, response body (capped at 100 KB), headers, time and size
@@ -134,6 +142,7 @@ Every tool that changes data defaults to `dry_run: true` and only previews. The 
 ### UI
 - Custom dropdowns, modals, menus, toasts and scrollbars (no native `select`, `confirm` or `alert`)
 - Keyboard: arrows, Enter and Escape work in dropdowns and menus
+- Built-in tutorial: the ? button at the top right walks through every part of the app step by step (arrows or Next / Back, Escape to leave)
 
 ## Keyboard shortcuts
 
@@ -209,6 +218,7 @@ Used by the frontend. Send the workspace id in the `X-Workspace` header.
 | POST   | `/api/signup` `/api/login` `/api/logout` | Accounts (database mode)      |
 | GET/POST/PUT/DELETE | `/api/workspaces` | List, create, rename, delete workspaces |
 | GET/PUT/DELETE | `/api/members` | Workspace members and roles (database mode) |
+| GET    | `/api/load`         | Saved requests and folders in one call, `?env=1` adds environments |
 | GET    | `/api/tree`         | All saved requests                         |
 | PUT    | `/api/request`      | Save a request `{ path, data }`            |
 | DELETE | `/api/request?path` | Delete a request                           |
@@ -216,6 +226,7 @@ Used by the frontend. Send the workspace id in the `X-Workspace` header.
 | POST   | `/api/import`       | Import a Hoppscotch, Postman or Insomnia export |
 | GET/PUT| `/api/env`          | Read or save environments                  |
 | POST   | `/api/send`         | Send a request and record it in history    |
+| POST   | `/api/stress`       | Stress test a request, streams ndjson progress lines |
 | GET    | `/api/history`      | History list                               |
 | GET    | `/api/history/:id`  | One history entry with full response       |
 | DELETE | `/api/history`      | Clear history, or one entry with `?id=`    |
@@ -238,7 +249,7 @@ public/
 
 ## Limits
 
-- Response bodies larger than 5 MB are truncated, history keeps 100 KB per body
+- Response bodies larger than 5 MB (3 MB on Vercel) are truncated, history keeps 100 KB per body
 - Request timeout is 30 seconds
 - No scripts, tests, GraphQL, WebSocket or OAuth flows (yet)
 
