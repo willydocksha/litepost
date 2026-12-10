@@ -14,25 +14,28 @@ module.exports = function pgStore(url) {
   // create tables once per process
   let ready = null;
   const init = () =>
+    // all tables in one round trip (simple protocol allows several statements)
     (ready ||= (async () => {
-      await sql`create table if not exists users (
-        id uuid primary key default gen_random_uuid(), email text unique not null, name text not null default '',
-        pass_hash text not null, failed int not null default 0, locked_until timestamptz, created_at timestamptz not null default now())`;
-      await sql`create table if not exists workspaces (
-        id uuid primary key default gen_random_uuid(), name text not null, created_at timestamptz not null default now())`;
-      await sql`create table if not exists members (
-        ws uuid not null references workspaces(id) on delete cascade, email text not null,
-        role text not null check (role in ('owner','editor','viewer')), primary key (ws, email))`;
-      await sql`create index if not exists members_email on members (email)`;
-      await sql`create table if not exists requests (
-        ws uuid not null references workspaces(id) on delete cascade, path text not null, data jsonb not null, primary key (ws, path))`;
-      await sql`create table if not exists folders (
-        ws uuid not null references workspaces(id) on delete cascade, path text not null, meta jsonb not null, primary key (ws, path))`;
-      await sql`create table if not exists envs (
-        ws uuid primary key references workspaces(id) on delete cascade, data jsonb not null)`;
-      await sql`create table if not exists history (
-        id text primary key, ws uuid not null references workspaces(id) on delete cascade, at bigint not null, sum jsonb not null, entry jsonb not null)`;
-      await sql`create index if not exists history_ws_at on history (ws, at desc)`;
+      await sql.unsafe(`
+        create table if not exists users (
+          id uuid primary key default gen_random_uuid(), email text unique not null, name text not null default '',
+          pass_hash text not null, failed int not null default 0, locked_until timestamptz, created_at timestamptz not null default now());
+        create table if not exists workspaces (
+          id uuid primary key default gen_random_uuid(), name text not null, created_at timestamptz not null default now());
+        create table if not exists members (
+          ws uuid not null references workspaces(id) on delete cascade, email text not null,
+          role text not null check (role in ('owner','editor','viewer')), primary key (ws, email));
+        create index if not exists members_email on members (email);
+        create table if not exists requests (
+          ws uuid not null references workspaces(id) on delete cascade, path text not null, data jsonb not null, primary key (ws, path));
+        create table if not exists folders (
+          ws uuid not null references workspaces(id) on delete cascade, path text not null, meta jsonb not null, primary key (ws, path));
+        create table if not exists envs (
+          ws uuid primary key references workspaces(id) on delete cascade, data jsonb not null);
+        create table if not exists history (
+          id text primary key, ws uuid not null references workspaces(id) on delete cascade, at bigint not null, sum jsonb not null, entry jsonb not null);
+        create index if not exists history_ws_at on history (ws, at desc);
+      `).simple();
     })().catch((e) => {
       ready = null;
       throw e;
@@ -217,9 +220,11 @@ module.exports = function pgStore(url) {
     },
     async histPush(ws, entry) {
       await init();
-      await sql`insert into history (id, ws, at, sum, entry) values (${entry.id}, ${id(ws)}, ${entry.at}, ${sql.json(histSummary(entry))}, ${sql.json(entry)})`;
-      // keep only the latest entries per workspace
-      await sql`delete from history where ws = ${ws} and id not in (select id from history where ws = ${ws} order by at desc limit ${HIST_MAX})`;
+      // insert and trim in one round trip: the delete does not see the new row, so it keeps the newest HIST_MAX - 1 old ones
+      await sql`with ins as (
+          insert into history (id, ws, at, sum, entry) values (${entry.id}, ${id(ws)}, ${entry.at}, ${sql.json(histSummary(entry))}, ${sql.json(entry)})
+        )
+        delete from history where ws = ${ws} and id not in (select id from history where ws = ${ws} order by at desc limit ${HIST_MAX - 1})`;
     },
     async histDel(ws, hid) {
       await init();

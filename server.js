@@ -61,11 +61,16 @@ function setCookie(req, res, value, maxAge) {
   res.setHeader('Set-Cookie', `lp_session=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`);
 }
 
+// session cookie value, carries email and name so requests need no user lookup
+const session = (u) => sign({ uid: u.id, email: u.email, name: u.name, exp: Date.now() + 30 * 864e5 });
+
 // current user from the session cookie (the local user when running without a database)
 async function currentUser(req) {
   if (!TEAMS) return LOCAL_USER;
   const s = verify(cookie(req, 'lp_session'));
-  return s ? store.userById(s.uid) : null;
+  if (!s) return null;
+  // older cookies only hold the id, look the user up once more
+  return s.email ? { id: s.uid, email: s.email, name: s.name || '' } : store.userById(s.uid);
 }
 
 // ---------- sending requests ----------
@@ -237,7 +242,7 @@ async function oauthRoute(req, res, url, p, isCallback) {
       if (!(await store.listWorkspaces(user)).length) await store.createWorkspace(user, 'My workspace');
     }
     res.setHeader('Set-Cookie', [
-      `lp_session=${sign({ uid: user.id, exp: Date.now() + 30 * 864e5 })}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure}`,
+      `lp_session=${session(user)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure}`,
       `lp_oauth=; HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=0${secure}`,
     ]);
     redirect(res, '/');
@@ -258,8 +263,11 @@ async function api(req, res, url) {
   // session info and account routes
   if (pathname === '/api/session') {
     const user = await currentUser(req);
-    const first = TEAMS ? (await store.userCount()) === 0 : false;
-    return json(res, 200, { teams: TEAMS, user, firstUser: first, providers: providers() });
+    const [first, workspaces] = await Promise.all([
+      TEAMS && !user ? store.userCount().then((n) => n === 0) : false,
+      user ? store.listWorkspaces(user) : null,
+    ]);
+    return json(res, 200, { teams: TEAMS, user, firstUser: first, providers: providers(), workspaces });
   }
   const om = pathname.match(/^\/api\/auth\/oauth\/(github|google)(\/callback)?$/);
   if (TEAMS && om && m === 'GET') return oauthRoute(req, res, url, om[1], !!om[2]);
@@ -274,7 +282,7 @@ async function api(req, res, url) {
     const user = await store.createUser({ email, name: String(b.name || '').trim().slice(0, 60) || email.split('@')[0], passHash: await hashPassword(b.password) });
     // new accounts without any invite get a starter workspace
     if (!(await store.listWorkspaces(user)).length) await store.createWorkspace(user, 'My workspace');
-    setCookie(req, res, sign({ uid: user.id, exp: Date.now() + 30 * 864e5 }), 30 * 86400);
+    setCookie(req, res, session(user), 30 * 86400);
     return json(res, 200, { user });
   }
   if (TEAMS && pathname === '/api/login' && m === 'POST') {
@@ -287,7 +295,7 @@ async function api(req, res, url) {
       throw httpError(400, 'invalid email or password');
     }
     await store.loginOk(u.id);
-    setCookie(req, res, sign({ uid: u.id, exp: Date.now() + 30 * 864e5 }), 30 * 86400);
+    setCookie(req, res, session(u), 30 * 86400);
     return json(res, 200, { user: { id: u.id, email: u.email, name: u.name } });
   }
   if (pathname === '/api/logout' && m === 'POST') {
@@ -342,6 +350,13 @@ async function api(req, res, url) {
     must(role, 'owner');
     await store.removeMember(ws, String(url.searchParams.get('email') || '').toLowerCase());
     return json(res, 200, { ok: true });
+  }
+
+  // everything the sidebar needs in one call, env too with ?env=1
+  if (pathname === '/api/load' && m === 'GET') {
+    const withEnv = url.searchParams.get('env') === '1';
+    const [tree, folders, env] = await Promise.all([store.tree(ws), store.folders(ws), withEnv ? store.getEnv(ws) : undefined]);
+    return json(res, 200, { tree, folders, env });
   }
 
   // collections

@@ -919,6 +919,9 @@ async function sendFromBrowser(r, signal) {
   }
 }
 
+// history body limit on the server, see util.js
+const HIST_BODY_MAX = 100 * 1024;
+
 // send request and show response
 async function send() {
   const tab = state.tab;
@@ -951,8 +954,11 @@ async function send() {
   let res;
   try {
     // a local url can only be reached from the browser, so call it from here
-    const clientResult = isLocalUrl(sent.url) && !isLocalUrl(location.href) ? await sendFromBrowser(sent, tab.abort.signal) : undefined;
-    res = await api('/api/send', { method: 'POST', signal: tab.abort.signal, body: JSON.stringify({ ...sent, draft: tab.cur, clientResult }, stripFile) });
+    const local = isLocalUrl(sent.url) && !isLocalUrl(location.href) ? await sendFromBrowser(sent, tab.abort.signal) : undefined;
+    // the server keeps at most 100 KB per history entry, so a big body is not uploaded whole
+    const clientResult = local && { ...local, body: (local.body || '').slice(0, HIST_BODY_MAX), truncated: (local.body || '').length > HIST_BODY_MAX };
+    const echo = await api('/api/send', { method: 'POST', signal: tab.abort.signal, body: JSON.stringify({ ...sent, draft: tab.cur, clientResult }, stripFile) });
+    res = local || echo;
   } catch (e) {
     res = e.name === 'AbortError' ? { error: 'Request cancelled', time: Date.now() - tab.sentAt } : null;
   }
@@ -1268,7 +1274,7 @@ async function save() {
   const r = await put('/api/request', { path: p, data: state.cur });
   state.curPath = r.path;
   state.tab.saved = snap(state.cur);
-  await loadTree();
+  setItem(r.path, state.cur);
   renderTabs();
   toast('Saved ' + r.path);
 }
@@ -1286,7 +1292,7 @@ async function newReqIn(folder) {
   const data = { ...newReq(), name: n };
   const r = await put('/api/request', { path, data });
   state.openDirs.add(folder);
-  await loadTree();
+  setItem(r.path, data);
   open(r.path, data);
   $('#url').focus();
 }
@@ -1297,9 +1303,13 @@ async function delReq(it) {
   await working([it.path], async () => {
     const r = await api('/api/request?rel=' + encodeURIComponent(it.path), { method: 'DELETE' });
     // the server found nothing at that path: say so instead of failing silently
-    if (r.deleted === 0) await tell('Nothing was deleted, the server has no request at this path:\n' + JSON.stringify(it.path), 'Could not delete');
-    else dropTabs((t) => t.curPath === it.path);
-    await loadTree();
+    if (r.deleted === 0) {
+      await tell('Nothing was deleted, the server has no request at this path:\n' + JSON.stringify(it.path), 'Could not delete');
+      return loadTree();
+    }
+    dropTabs((t) => t.curPath === it.path);
+    state.items = state.items.filter((x) => x.path !== it.path);
+    renderSide();
   });
 }
 
@@ -1361,10 +1371,26 @@ async function renameReq(it) {
 }
 
 // load collections tree and folder settings
-async function loadTree() {
-  [state.items, state.folders] = await Promise.all([api('/api/tree'), api('/api/folders')]);
+async function loadTree(withEnv = false) {
+  // tree, folders (and env when asked) come back in one request
+  const d = await api('/api/load' + (withEnv ? '?env=1' : ''));
+  state.items = d.tree;
+  state.folders = d.folders;
+  if (withEnv) {
+    state.env = d.env;
+    renderEnv();
+  }
   renderSide();
   renderReq();
+}
+
+// keep the sidebar list in sync without fetching the whole collection again
+function setItem(path, data) {
+  const it = { path, data: JSON.parse(JSON.stringify(data, stripFile)) };
+  const i = state.items.findIndex((x) => x.path === path);
+  if (i < 0) state.items.push(it);
+  else state.items[i] = it;
+  renderSide();
 }
 
 // ---------- sidebar ----------
@@ -1975,9 +2001,7 @@ async function importFiles(files) {
   }
   bz.set('Refreshing…');
   try {
-    state.env = await api('/api/env');
-    renderEnv();
-    await loadTree();
+    await loadTree(true);
     // refresh the open env table so imported values show up
     if ($('#env-dialog').open) {
       loadEnvDraft();
@@ -2498,7 +2522,7 @@ function exportMenu(folder = '') {
   };
   const doExport = async (what) => {
     // always export fresh data
-    let [items, folders, env] = await Promise.all([api('/api/tree'), api('/api/folders'), api('/api/env')]);
+    let { tree: items, folders, env } = await api('/api/load?env=1');
     if (folder) {
       // keep the folder and everything under it, paths start at the folder itself
       const inside = (p) => p === folder || p.startsWith(folder + '/');
@@ -2719,8 +2743,8 @@ function paintWs() {
 }
 
 // load the workspace list and pick a valid current one
-async function refreshWs() {
-  let list = await api('/api/workspaces');
+async function refreshWs(known) {
+  let list = known || (await api('/api/workspaces'));
   if (!list.length) list = [await post('/api/workspaces', { name: 'My workspace' })];
   state.wsList = list;
   if (!list.some((w) => w.id === state.ws)) state.ws = list[0].id;
@@ -2746,9 +2770,7 @@ async function switchWs(id) {
   const bz = busy(name ? `Loading ${name}…` : 'Loading workspace…');
   await bz.painted;
   try {
-    state.env = await api('/api/env');
-    renderEnv();
-    await loadTree();
+    await loadTree(true);
     restoreTabs();
   } finally {
     bz.done();
@@ -3028,12 +3050,10 @@ async function boot() {
     bootBusy = busy('Loading your workspace…');
   }
   try { state.ws = localStorage.getItem('lp.ws') || ''; } catch { /* storage blocked */ }
-  await refreshWs();
+  // the session already listed the workspaces unless we just signed in
+  await refreshWs(info.user ? info.workspaces : null);
   applyRole();
-  state.env = await api('/api/env');
-  renderEnv();
-  renderReq();
   renderRes();
-  await loadTree();
+  await loadTree(true);
   restoreTabs();
 }
