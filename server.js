@@ -11,7 +11,8 @@ const { histEntry, httpError } = require('./util');
 const PORT = process.env.PORT || 4321;
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC = path.join(__dirname, 'public');
-const MAX_BODY = 5 * 1024 * 1024;
+// vercel caps function responses at 4.5 MB and json escaping grows the body, so stay well under it
+const MAX_BODY = (process.env.VERCEL ? 3 : 5) * 1024 * 1024;
 const MAX_JSON = 20 * 1024 * 1024;
 const TEAMS = store.teams;
 const LOCAL_USER = { email: 'local', name: 'Local' };
@@ -98,15 +99,32 @@ async function doSend(r) {
       }
     }
     const res = await fetch(r.url, init);
-    const buf = Buffer.from(await res.arrayBuffer());
+    // read the body in chunks and stop at the cap, a huge download never sits in memory whole
+    const chunks = [];
+    let n = 0;
+    let truncated = false;
+    const reader = res.body?.getReader();
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      n += value.length;
+      if (n > MAX_BODY) {
+        truncated = true;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+    const buf = Buffer.concat(chunks);
     return {
       status: res.status,
       statusText: res.statusText,
       time: Date.now() - started,
-      size: buf.length,
+      // full size from the header when the body was cut short
+      size: truncated ? Number(res.headers.get('content-length')) || n : n,
       headers: [...res.headers.entries()],
       body: buf.subarray(0, MAX_BODY).toString('utf8'),
-      truncated: buf.length > MAX_BODY,
+      truncated,
     };
   } catch (e) {
     const msg = e.name === 'AbortError' ? 'request timed out' : e.cause?.message || e.message;
@@ -427,15 +445,27 @@ async function api(req, res, url) {
 
 // ---------- static files ----------
 
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
-function serveStatic(res, pathname) {
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.xml': 'application/xml', '.txt': 'text/plain; charset=utf-8',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+};
+async function serveStatic(req, res, pathname) {
   const file = path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname);
-  // block path traversal
-  if (!file.startsWith(PUBLIC) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+  const st = file.startsWith(PUBLIC + path.sep) ? await fs.promises.stat(file).catch(() => null) : null;
+  // block path traversal, missing files and folders
+  if (!st || st.isDirectory()) {
     res.writeHead(404);
     return res.end('not found');
   }
-  res.writeHead(200, { 'Content-Type': (TYPES[path.extname(file)] || 'text/plain') + '; charset=utf-8' });
+  // etag from size and mtime, the browser revalidates and gets a 304 when nothing changed
+  const etag = `"${st.size.toString(36)}-${st.mtimeMs.toString(36)}"`;
+  const head = { ETag: etag, 'Cache-Control': 'no-cache' };
+  if (req.headers['if-none-match'] === etag) {
+    res.writeHead(304, head);
+    return res.end();
+  }
+  res.writeHead(200, { ...head, 'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Content-Length': st.size });
   fs.createReadStream(file).pipe(res);
 }
 
@@ -444,7 +474,7 @@ async function handler(req, res) {
   const url = new URL(req.url, 'http://localhost');
   try {
     if (url.pathname.startsWith('/api/')) await api(req, res, url);
-    else serveStatic(res, url.pathname);
+    else await serveStatic(req, res, url.pathname);
   } catch (e) {
     if (!res.headersSent) json(res, e.status || 400, { error: e.code === '23505' ? 'already exists' : e.message });
   }

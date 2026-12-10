@@ -794,16 +794,19 @@ function renderReq() {
       if (r.body.type === 'json') {
         const hl = h('pre', { class: 'body-hl', 'aria-hidden': 'true' });
         const wrap = h('div', { class: 'bodywrap' }, hl, ta);
-        const paint = () => {
+        const paintNow = () => {
           hl.innerHTML = hlJson(ta.value, state.env.envs[state.env.active] || {}) + '\n';
           // keep text width equal to the textarea when its scrollbar shows
           hl.style.paddingRight = 11 + ta.offsetWidth - ta.clientWidth - 2 + 'px';
           hl.scrollTop = ta.scrollTop;
         };
+        // fast typing repaints at most once per frame
+        let queued = 0;
+        const paint = () => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; paintNow(); }); };
         ta.addEventListener('input', paint);
         ta.addEventListener('scroll', () => { hl.scrollTop = ta.scrollTop; });
         new ResizeObserver(paint).observe(ta);
-        paint();
+        paintNow();
         body.append(wrap, note);
       } else body.append(ta, note);
     }
@@ -993,6 +996,18 @@ function reqText(q) {
 // render response panel
 const elapsed = (t) => ((Date.now() - t.sentAt) / 1000).toFixed(1) + ' s';
 
+// pretty json text and highlighted html, cached per response object
+const prettyCache = new WeakMap();
+function pretty(res) {
+  let pv = prettyCache.get(res);
+  if (!pv) {
+    pv = { text: res.body, isJson: false, html: null };
+    try { pv.text = JSON.stringify(JSON.parse(res.body), null, 2); pv.isJson = true; } catch { /* keep raw text */ }
+    prettyCache.set(res, pv);
+  }
+  return pv;
+}
+
 function renderRes() {
   const res = state.res;
   const tabs = res?.req ? ['body', 'headers', 'request'] : ['body', 'headers'];
@@ -1027,10 +1042,10 @@ function renderRes() {
   if (state.resTab === 'headers') {
     return body.append(h('table', {}, res.headers.map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', {}, v)))));
   }
-  // pretty print json when possible
-  let text = res.body;
-  let isJson = false;
-  try { text = JSON.stringify(JSON.parse(res.body), null, 2); isJson = true; } catch { /* keep raw text */ }
+  // pretty print json when possible, worked out once per response
+  const pv = pretty(res);
+  let text = pv.text;
+  let isJson = pv.isJson;
   // pretty/raw switch, only for json
   if (isJson) {
     meta.querySelector('.grow')?.after(h('button', { class: 'ghost', onclick: () => { state.resRaw = !state.resRaw; renderRes(); } }, state.resRaw ? 'Pretty' : 'Raw'));
@@ -1048,9 +1063,10 @@ function renderRes() {
   const pre = h('pre', {});
   // color json tokens, text is escaped first so nothing from the response runs as html
   if (isJson && text.length < 400000) {
-    const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    pre.innerHTML = esc.replace(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
-      (m, s, colon, kw, num) => (s ? `<span class="${colon ? 'jk' : 'js'}">${s}</span>${colon || ''}` : kw ? `<span class="jb">${m}</span>` : `<span class="jn">${m}</span>`));
+    pv.html ??= text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
+        (m, s, colon, kw, num) => (s ? `<span class="${colon ? 'jk' : 'js'}">${s}</span>${colon || ''}` : kw ? `<span class="jb">${m}</span>` : `<span class="jn">${m}</span>`));
+    pre.innerHTML = pv.html;
   } else pre.textContent = text;
   if (res.truncated) pre.append('\n\n… truncated');
   body.append(pre);
@@ -2964,7 +2980,9 @@ function init() {
   $('#new').onclick = () => open(null, newReq());
   $('#newfolder').onclick = () => newFolder();
   document.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => { if (b.dataset.side === 'hist') return showHistory(); if (state.histPage) { hideHistory(); activate(state.tab); } }));
-  $('#q').oninput = (e) => { state.q = e.target.value; renderSide(); };
+  // search waits for a short pause in typing before redrawing the sidebar
+  let qTimer;
+  $('#q').oninput = (e) => { state.q = e.target.value; clearTimeout(qTimer); qTimer = setTimeout(renderSide, 120); };
 
   // toolbar icons and collapse all
   document.querySelectorAll('[data-i]').forEach((el) => (el.innerHTML = svg(el.dataset.i)));
