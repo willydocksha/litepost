@@ -71,6 +71,13 @@ for (const k of ['cur', 'curPath', 'histId', 'res']) {
 }
 const isDirty = (t) => t.saved !== snap(t.cur);
 
+// ask before a refresh or close while any tab has unsaved changes
+window.addEventListener('beforeunload', (e) => {
+  if (!state.tabs.some(isDirty)) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
+
 // ---------- icons ----------
 
 // svg icon paths (static strings, never user input)
