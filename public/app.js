@@ -921,8 +921,34 @@ function isLocalUrl(u) {
   } catch { return false; }
 }
 
-// perform the request from the browser, shaped like the server's response
+// headers most local servers accept in a cors preflight
+const CORS_SAFE_HEADERS = new Set(['accept', 'accept-language', 'content-language', 'content-type', 'authorization']);
+
+// split headers into the ones kept and the custom ones a strict cors config may reject
+function splitCustomHeaders(headers) {
+  const kept = {};
+  const dropped = [];
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (CORS_SAFE_HEADERS.has(k.toLowerCase())) kept[k] = v;
+    else dropped.push(k);
+  }
+  return { kept, dropped };
+}
+
+// send from the browser, and for localhost retry without custom headers when cors blocks them
 async function sendFromBrowser(r, signal) {
+  const res = await sendFromBrowserOnce(r, signal);
+  if (!res.error || !isLocalUrl(r.url)) return res;
+  const { kept, dropped } = splitCustomHeaders(r.headers);
+  if (!dropped.length) return res;
+  const retry = await sendFromBrowserOnce({ ...r, headers: kept }, signal);
+  if (retry.error) return res;
+  // tell the user which headers were left out
+  return { ...retry, note: `Sent without ${dropped.join(', ')}: the server's CORS rules did not allow ${dropped.length > 1 ? 'them' : 'it'}`, droppedHeaders: dropped };
+}
+
+// perform the request from the browser once, shaped like the server's response
+async function sendFromBrowserOnce(r, signal) {
   const started = Date.now();
   try {
     const init = { method: r.method, headers: r.headers || {}, signal, redirect: 'follow' };
@@ -1007,7 +1033,9 @@ async function send() {
   }
   tab.histId = null;
   // keep file contents out of memory once sent
-  tab.res = { ...res, req: { ...sent, multipart: sent.multipart?.map(({ file, ...f }) => (file ? { ...f, value: '@' + file.name } : f)) } };
+  // show the headers that actually went out after a cors retry
+  const sentHeaders = res.droppedHeaders ? splitCustomHeaders(sent.headers).kept : sent.headers;
+  tab.res = { ...res, req: { ...sent, headers: sentHeaders, multipart: sent.multipart?.map(({ file, ...f }) => (file ? { ...f, value: '@' + file.name } : f)) } };
   applyRole();
   // the response belongs to the tab that sent it, it may not be the active one anymore
   if (state.tab === tab) renderRes();
@@ -1070,6 +1098,8 @@ function renderRes() {
       h('button', { class: 'ghost', onclick: () => navigator.clipboard.writeText(res.body).then(() => toast('Body copied')) }, icon('copy', 14), 'Copy body'));
   }
   if (res.at) meta.append(h('span', { class: 'chip', title: new Date(res.at).toLocaleString() }, 'From history · ' + ago(res.at)));
+  // headers dropped by the localhost cors retry
+  if (res.note) meta.append(h('span', { class: 'chip', title: res.note }, 'Without ' + res.droppedHeaders.join(', ')));
   if (state.resTab === 'request') return body.append(h('pre', {}, reqText(res.req)));
   if (res.error) return body.append(h('pre', {}, res.error));
   if (state.resTab === 'headers') {
