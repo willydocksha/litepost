@@ -1106,7 +1106,9 @@ function renderRes() {
   }
   if (res.at) meta.append(h('span', { class: 'chip', title: new Date(res.at).toLocaleString() }, 'From history · ' + ago(res.at)));
   // headers dropped by the localhost cors retry
-  if (res.note) meta.append(h('span', { class: 'chip', title: res.note }, 'Without ' + res.droppedHeaders.join(', ')));
+  if (res.droppedHeaders) meta.append(h('span', { class: 'chip', title: res.note }, 'Without ' + res.droppedHeaders.join(', ')));
+  // certificate skipped by the server's ssl retry
+  if (res.insecure) meta.append(h('span', { class: 'chip', title: res.note }, 'SSL not verified'));
   if (state.resTab === 'request') return body.append(h('pre', {}, reqText(res.req)));
   if (res.error) return body.append(h('pre', {}, res.error));
   if (state.resTab === 'headers') {

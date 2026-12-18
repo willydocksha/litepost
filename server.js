@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { store, root } = require('./store');
 const { importData } = require('./importers');
 const { histEntry, httpError } = require('./util');
+const { Agent } = require('undici');
 
 // config
 const PORT = process.env.PORT || 4321;
@@ -97,13 +98,33 @@ function fetchInit(r, signal) {
   return init;
 }
 
-// perform the outgoing http request
+// tls errors from a certificate the client does not trust (self-signed, expired, wrong host)
+const CERT_ERRORS = new Set([
+  'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+// connection pool that skips certificate checks, like curl -k
+const INSECURE = new Agent({ connect: { rejectUnauthorized: false } });
+
+// send, and when the certificate is not trusted retry without verifying it
+// safe to repeat: the first try failed in the handshake, before anything was sent
 async function doSend(r) {
+  const res = await doSendOnce(r);
+  if (!res.certError) return res;
+  const { certError, ...first } = res;
+  const retry = await doSendOnce(r, INSECURE);
+  if (retry.error) return first;
+  // tell the user the certificate was not checked
+  return { ...retry, insecure: true, note: `SSL certificate not verified: ${first.error}` };
+}
+
+// perform the outgoing http request once
+async function doSendOnce(r, dispatcher) {
   const started = Date.now();
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), (r.timeout || 30) * 1000);
   try {
-    const res = await fetch(r.url, fetchInit(r, ctl.signal));
+    const res = await fetch(r.url, { ...fetchInit(r, ctl.signal), dispatcher });
     // read the body in chunks and stop at the cap, a huge download never sits in memory whole
     const chunks = [];
     let n = 0;
@@ -133,7 +154,8 @@ async function doSend(r) {
     };
   } catch (e) {
     const msg = e.name === 'AbortError' ? 'request timed out' : e.cause?.message || e.message;
-    return { error: msg, time: Date.now() - started };
+    // flag certificate errors so doSend can retry
+    return { error: msg, time: Date.now() - started, certError: CERT_ERRORS.has(e.cause?.code) || undefined };
   } finally {
     clearTimeout(timer);
   }
