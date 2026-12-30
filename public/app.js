@@ -1264,6 +1264,9 @@ async function stressDialog() {
   const tile = (k, label, tip) => h('div', { class: 'st-tile', title: tip }, h('span', {}, label), (tiles[k] = h('b', {}, '–')));
   const bar = h('div', { class: 'st-bar' }, h('i'));
   const status = h('div', { class: 'st-status' }, 'Ready');
+  // clock time of start and stop, to match the run with server logs
+  const times = h('div', { class: 'st-times' });
+  const clock = (label, at) => h('span', { title: at.toString() }, label + ' ', h('b', {}, at.toLocaleTimeString(undefined, { hourCycle: 'h23' })));
   const codes = h('div', { class: 'st-codes' });
   const pills = {};
   const errs = h('div', { class: 'st-errs' });
@@ -1319,6 +1322,7 @@ async function stressDialog() {
     latChart.reset();
     status.textContent = 'Running…';
     status.className = 'st-status';
+    times.replaceChildren(clock('Started', new Date()));
     let last = null;
     try {
       const r = await fetch('/api/stress', {
@@ -1351,6 +1355,7 @@ async function stressDialog() {
       if (e.name === 'AbortError') status.textContent = last ? `Stopped after ${last.done} requests` : 'Stopped';
       else { status.textContent = e.message; status.className = 'st-status bad'; }
     } finally {
+      times.append(clock('Stopped', new Date()));
       ctl = null;
       setRunning(false);
     }
@@ -1365,7 +1370,7 @@ async function stressDialog() {
     h('div', { class: 'st-target' }, h('span', { class: 'm ' + req.method }, req.method), h('span', {}, req.url)),
     form,
     h('p', { class: 'modal-hint' }, 'Requests are fired by the Litepost server and are not saved to history. Only test servers you own or are allowed to load test.'),
-    bar, status, results,
+    bar, h('div', { class: 'st-line' }, status, times), results,
     h('div', { class: 'row-end' }, h('button', { onclick: close }, 'Close'), startBtn));
   document.body.append(dlg);
   dlg.showModal();

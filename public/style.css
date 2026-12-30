@@ -612,7 +612,10 @@ dialog.modal.stress { width: min(960px, 94vw); }
 .st-wide .dd { width: 100%; }
 .st-bar { height: 4px; border-radius: 4px; background: var(--inset); overflow: hidden; margin-top: 12px; }
 .st-bar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 4px; transition: width .3s; }
-.st-status { color: var(--muted); font-size: 12.5px; margin: 6px 0 10px; }
+.st-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; margin: 6px 0 10px; font-size: 12.5px; color: var(--muted); }
+.st-times { display: flex; gap: 14px; }
+.st-times span { cursor: help; }
+.st-times b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .st-status.bad { color: var(--err); }
 /* both tile groups share one row, charts and the rest take the full width */
 .st-res { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; }
