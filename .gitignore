@@ -9,3 +9,7 @@ workspace/environments.json
 .env.*
 !.env.example
 .vercel
+
+# route sync: local project paths, last synced push and log
+sync/projects.json
+sync/state/

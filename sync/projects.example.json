@@ -1,0 +1,23 @@
+{
+  "my-api": {
+    "path": "/absolute/path/to/my-api",
+    "source": "app",
+    "scanner": ["python3", "scan_django.py", "app.urls"],
+    "workspace": "My workspace",
+    "root": "My API",
+    "baseUrl": "{{base_url}}",
+    "remote": "origin",
+    "branches": {"main": "", "feat/big-change": "big-change"}
+  },
+  "my-go-api": {
+    "path": "/absolute/path/to/my-go-api",
+    "source": ["go.mod", "app"],
+    "scanner": ["go", "run", "scan_go.go", "app/route"],
+    "workspace": "My workspace",
+    "root": "My Go API",
+    "baseUrl": "{{base_url}}/",
+    "prefix": ["api/v1/"],
+    "remote": "origin",
+    "branches": {"main": ""}
+  }
+}

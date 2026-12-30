@@ -31,7 +31,8 @@ Options (environment variables):
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | empty | Enable "Continue with GitHub"                      |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | empty | Enable "Continue with Google"                      |
 | `APP_URL`        | request host  | Public URL, used to build the OAuth callback URL                     |
-| `LITEPOST_USER`  | empty         | MCP server, database mode: your account email                        |
+| `LITEPOST_USER`  | empty         | MCP server and route sync, database mode: your account email         |
+| `LITEPOST_URL` / `LITEPOST_KEY` | empty | MCP server and route sync through a Litepost server, see [API keys](#api-keys) |
 
 Variables can also live in `.env` or `.env.local` (see `.env.example`).
 
@@ -49,7 +50,7 @@ workspace/<workspace name>/
   .history.json                         request history with responses
 ```
 
-**Database mode**: set `DATABASE_URL` to a Postgres connection string (Supabase works, use the *transaction pooler* on port 6543). Tables are created automatically on first start. Accounts, workspaces, members, collections, environments and history all live in the database, and the same data is available from any machine.
+**Database mode**: set `DATABASE_URL` to a Postgres connection string (Supabase works, use the *transaction pooler* on port 6543). Tables are created automatically on first start. Row level security is turned on for all of them, so the public Supabase data API cannot read them. Accounts, workspaces, members, collections, environments and history all live in the database, and the same data is available from any machine.
 
 ## Accounts and teams (database mode)
 
@@ -77,9 +78,27 @@ How social login behaves:
 - A new account follows the same rule as email signup: first account, invited email, or `ALLOW_SIGNUP=true`
 - Accounts created through social login have no password until the user sets one from the account menu
 
+## API keys
+
+Teammates can use the MCP server and the route sync **without database access**. Never share `DATABASE_URL`: it opens every workspace and skips all roles.
+
+1. Each person signs in to the app and opens *account menu > API keys*
+2. Create a key for one workspace, or for all of your workspaces. It is shown once, only its hash is stored
+3. On that person's machine, put this in `.env.local` of their Litepost clone (no `DATABASE_URL` needed):
+
+```
+LITEPOST_URL=https://<your litepost host>
+LITEPOST_KEY=lp_...
+```
+
+- A key has the current role of its owner: a viewer key cannot write, and removing the member or lowering the role applies at once
+- A key can read and edit requests, folders and environments (including secret values). It cannot manage members, accounts or keys, delete a workspace, or send requests
+- Revoke a key from the same dialog, it stops working right away. Changing your password does not revoke keys
+- When `LITEPOST_KEY` is set it wins over `DATABASE_URL`. The app itself (`npm start`) ignores it
+
 ## MCP server (AI assistant)
 
-`mcp.js` is an MCP server over stdio. It uses the same storage as the app and needs no extra dependency.
+`mcp.js` is an MCP server over stdio. It uses the same storage as the app, or a Litepost server with an [API key](#api-keys), and needs no extra dependency.
 
 Add it to Claude Code from the project folder (this repo already ships a `.mcp.json`):
 
@@ -87,11 +106,34 @@ Add it to Claude Code from the project folder (this repo already ships a `.mcp.j
 claude mcp add litepost -- node mcp.js
 ```
 
-In database mode put your account email in `.env.local` as `LITEPOST_USER`; your workspace roles are enforced.
+With direct database access put your account email in `.env.local` as `LITEPOST_USER`; your workspace roles are enforced.
 
 Tools: `list_workspaces`, `list_requests`, `get_request`, `save_requests` (bulk insert), `delete_requests`, `get_folder`, `bulk_edit_headers` (set or remove headers on every request in a folder, optionally on folder-level headers), `find_replace`, `get_environments`, `set_env_vars`.
 
 Every tool that changes data defaults to `dry_run: true` and only previews. The assistant must call it again with `dry_run: false` to write, so you can review the plan first.
+
+## Sync routes from a project
+
+`sync/sync.js` keeps a workspace in step with the routes in a project's code. A git `pre-push` hook runs it in the background each time you push, it never blocks or fails the push.
+
+- It compares the code of **your previous push** of that branch with the code you push now, so commits you pulled from teammates are included
+- New endpoints are added with their filters and a sample body, new filters of saved GET requests are added switched off
+- Saved requests are never overwritten: a changed body is only reported in the log
+- An endpoint that is gone from every tracked branch moves to the `Archive` folder, nothing is deleted
+
+Setup: copy `sync/projects.example.json` to `sync/projects.json`, set `LITEPOST_URL` and `LITEPOST_KEY` ([API keys](#api-keys)) or, with database access, `LITEPOST_USER`, then:
+
+```bash
+node sync/sync.js <project> --install
+node sync/sync.js <project> --dry
+```
+
+The first command adds the hook, the second previews by hand (leave out `--dry` to save). `branches` lists the branches to follow and the label for endpoints that only exist there. Results are in `sync/state/sync.log`. Scanners, set in `scanner`:
+
+- `["python3", "scan_django.py", "app.urls"]`: Django, needs Python 3.9+
+- `["go", "run", "scan_go.go", "app/route"]`: Go with chi, the last part is the folder of the route package. `source` is then a list with `go.mod` and the code folders
+
+`prefix` (optional) lists route starts to ignore when a new request gets its folder and name, such as `api/v1/`. New requests are then named List, Detail, Add, Update, Delete. You can move or rename saved requests freely, they are matched by method and url.
 
 ## Features
 
@@ -210,21 +252,23 @@ How an instance stays private: every API route needs a login, signup is limited 
 
 ## HTTP API
 
-Used by the frontend. Send the workspace id in the `X-Workspace` header.
+Used by the frontend. Send the workspace id in the `X-Workspace` header. Routes marked with * also accept an API key: `Authorization: Bearer lp_...`
 
 | Method | Path                | Purpose                                    |
 | ------ | ------------------- | ------------------------------------------ |
 | GET    | `/api/session`      | Current user and mode                      |
 | POST   | `/api/signup` `/api/login` `/api/logout` | Accounts (database mode)      |
-| GET/POST/PUT/DELETE | `/api/workspaces` | List, create, rename, delete workspaces |
+| GET*/POST/PUT/DELETE | `/api/workspaces` | List, create, rename, delete workspaces |
+| GET/POST/DELETE | `/api/keys` | Your API keys: list, create `{ name, ws }`, revoke with `?id=` |
 | GET/PUT/DELETE | `/api/members` | Workspace members and roles (database mode) |
-| GET    | `/api/load`         | Saved requests and folders in one call, `?env=1` adds environments |
-| GET    | `/api/tree`         | All saved requests                         |
+| GET*   | `/api/load`         | Saved requests and folders in one call, `?env=1` adds environments |
+| GET*   | `/api/tree`         | All saved requests                         |
 | PUT    | `/api/request`      | Save a request `{ path, data }`            |
+| PUT*   | `/api/requests`     | Save and delete many `{ put: [{ path, data }], del: [path] }` |
 | DELETE | `/api/request?path` | Delete a request                           |
-| GET    | `/api/folders`      | Folder auth and headers                    |
+| GET*/PUT* | `/api/folders`   | Folder auth and headers, save many with `{ put: [{ path, meta }] }` |
 | POST   | `/api/import`       | Import a Hoppscotch, Postman or Insomnia export |
-| GET/PUT| `/api/env`          | Read or save environments                  |
+| GET*/PUT* | `/api/env`          | Read or save environments                  |
 | POST   | `/api/send`         | Send a request and record it in history    |
 | POST   | `/api/stress`       | Stress test a request, streams ndjson progress lines |
 | GET    | `/api/history`      | History list                               |
@@ -235,12 +279,16 @@ Used by the frontend. Send the workspace id in the `X-Workspace` header.
 
 ```
 server.js        http server, api routes, accounts, request sender
-store.js         picks the storage backend, loads .env
+env.js           loads .env and .env.local
+store.js         picks the storage backend
 store-file.js    file storage (workspaces as folders)
 store-pg.js      postgres storage (accounts, members, data)
+store-http.js    storage through a litepost server with an api key
+client.js        picks the storage for the mcp server and the route sync
 importers.js     Hoppscotch, Postman and Insomnia import
 mcp.js           MCP server for AI assistants
 util.js          shared helpers
+sync/            route sync from a project's code, started by a git hook
 public/
   index.html     markup
   style.css      theme and components
