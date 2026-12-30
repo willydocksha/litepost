@@ -697,11 +697,14 @@ document.addEventListener('mousedown', (e) => {
   const tip = h('div', { id: 'tip' });
   document.body.append(tip);
   let timer, cur;
+  // move into the open dialog, it would be hidden behind it otherwise
+  const mount = () => { const host = hostEl(); if (tip.parentNode !== host) host.append(tip); };
   const hide = () => { clearTimeout(timer); tip.classList.remove('show'); cur = null; };
   // show a tip at a point, used for the variable values inside the url
   window.lpTip = {
     at(x, y, text) {
       clearTimeout(timer);
+      mount();
       tip.textContent = text;
       tip.classList.add('show');
       const w = tip.offsetWidth;
@@ -718,6 +721,7 @@ document.addEventListener('mousedown', (e) => {
     if (!el.dataset.tip) return;
     hide(); cur = el;
     timer = setTimeout(() => {
+      mount();
       tip.textContent = el.dataset.tip;
       const r = el.getBoundingClientRect();
       tip.classList.add('show');
@@ -1219,21 +1223,23 @@ async function stressDialog() {
   const { missing, lostFiles, ...req } = out;
   const cfg = { mode: 'count', total: 100, duration: 10, concurrency: 10, timeout: 10, ...stressCfg };
 
-  // settings
-  const num = (key, label, max, unit) => h('div', { class: 'st-f' }, h('span', {}, label),
+  // settings, each label explains itself on hover
+  const num = (key, label, tip, max, unit) => h('div', { class: 'st-f' }, h('span', { class: 'st-tip', title: tip }, label),
     numInput({ value: cfg[key], max, unit, onchange: (v) => (cfg[key] = v) }));
-  const fTotal = num('total', 'Requests', 20000);
-  const fDur = num('duration', 'Duration', 300, 's');
+  const fTotal = num('total', 'Requests', 'How many requests to send in total.', 20000);
+  const fDur = num('duration', 'Duration', 'How long to keep sending new requests.', 300, 's');
   const paintMode = () => { fTotal.hidden = cfg.mode !== 'count'; fDur.hidden = cfg.mode === 'count'; };
   const mode = dropdown({ cls: 'st-mode', options: [{ value: 'count', label: 'Fixed number of requests' }, { value: 'duration', label: 'Keep going for a duration' }], value: cfg.mode, onchange: (v) => { cfg.mode = v; paintMode(); } });
   paintMode();
   const form = h('div', { class: 'st-form' },
     h('label', { class: 'st-f st-wide' }, h('span', {}, 'Run'), mode), fTotal, fDur,
-    num('concurrency', 'Parallel', 200), num('timeout', 'Timeout', 60, 's'));
+    num('concurrency', 'Parallel', 'How many requests run at the same time. When one finishes, the next is sent right away. This is not requests per second.', 200),
+    num('timeout', 'Timeout', 'How long to wait for each response before it counts as failed.', 60, 's'));
 
   // live results
   const tiles = {};
-  const tile = (k, label) => h('div', { class: 'st-tile' }, h('span', {}, label), (tiles[k] = h('b', {}, '–')));
+  // each tile explains its number on hover
+  const tile = (k, label, tip) => h('div', { class: 'st-tile', title: tip }, h('span', {}, label), (tiles[k] = h('b', {}, '–')));
   const bar = h('div', { class: 'st-bar' }, h('i'));
   const status = h('div', { class: 'st-status' }, 'Ready');
   const codes = h('div', { class: 'st-codes' });
@@ -1241,8 +1247,16 @@ async function stressDialog() {
   const rpsChart = sparkline('Requests per second', (v) => v.toFixed(0) + ' req/s');
   const latChart = sparkline('Average latency', ms);
   const results = h('div', { class: 'st-res' },
-    h('div', { class: 'st-tiles' }, tile('done', 'Sent'), tile('ok', 'OK'), tile('fail', 'Failed'), tile('rps', 'Req/s')),
-    h('div', { class: 'st-tiles' }, tile('p50', 'p50'), tile('p95', 'p95'), tile('p99', 'p99'), tile('max', 'Max')),
+    h('div', { class: 'st-tiles' }, 
+      tile('done', 'Sent', 'Requests finished so far, OK and failed together.'),
+      tile('ok', 'OK', 'Requests answered with a status below 400.'),
+      tile('fail', 'Failed', 'Requests answered with status 400 or above, timed out, or not answered at all.'),
+      tile('rps', 'Req/s', 'Requests finished per second. Live while running, the average of the whole run when done.')),
+    h('div', { class: 'st-tiles' }, 
+      tile('p50', 'p50', 'Half of the responses were this fast or faster. This is the typical response time.'),
+      tile('p95', 'p95', '95 of 100 responses were this fast or faster, the other 5 were slower.'),
+      tile('p99', 'p99', '99 of 100 responses were this fast or faster, only the slowest 1 took longer.'),
+      tile('max', 'Max', 'The slowest single response of the run.')),
     h('div', { class: 'st-charts' }, rpsChart, latChart), codes, errs);
 
   const paint = (d) => {
