@@ -133,11 +133,6 @@ Every tool that changes data defaults to `dry_run: true` and only previews. The 
 - Limits, also shown next to each setting: 250 parallel, 20,000 requests or 300 s when self-hosted; 50 parallel, 2,000 requests or 45 s on Vercel (functions stop at 60 s)
 - Only test servers you own or are allowed to load test
 
-### Open in local
-- The laptop button on a hosted Litepost opens `http://localhost:4321` in a new tab with the current request, unsaved edits included
-- Litepost must already run on your computer (`npm start`), a web page cannot start it; when nothing answers, the command is shown
-- Same database: the same workspace and saved request open. Another database: a standalone copy with variables, folder auth and headers filled in
-
 ### History
 - Every sent request is stored locally in `workspace/.history.json` (latest 100)
 - Each entry keeps url, method, headers, body, status code, response body (capped at 100 KB), headers, time and size
