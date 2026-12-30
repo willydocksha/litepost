@@ -607,7 +607,8 @@ dialog.modal.stress { width: min(960px, 94vw); }
 .st-form { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); gap: 10px; }
 .st-f { display: grid; gap: 4px; min-width: 0; }
 .st-f > span { color: var(--muted); font-size: 12px; font-weight: 600; }
-.st-f > .st-tip { justify-self: start; cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+.st-f small { float: right; font-size: 11px; font-weight: 500; }
+.st-tip { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 .st-f[hidden] { display: none; }
 .st-wide .dd { width: 100%; }
 .st-bar { height: 4px; border-radius: 4px; background: var(--inset); overflow: hidden; margin-top: 12px; }
@@ -637,6 +638,9 @@ dialog.modal.stress { width: min(960px, 94vw); }
 .st-errs { color: var(--err); font-size: 12px; margin-top: 6px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 @media (max-width: 860px) { .st-form { grid-template-columns: repeat(3, minmax(0, 1fr)); } .st-wide { grid-column: 1 / -1; } .st-res { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) { .st-form { grid-template-columns: 1fr 1fr; } .st-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* command shown when local litepost is not running */
+.local-cmd { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--inset); font: 12.5px ui-monospace, "SF Mono", Menlo, Consolas, monospace; user-select: all; }
 
 /* guided tour */
 .tour-block { position: fixed; inset: 0; z-index: 9500; cursor: pointer; }
@@ -678,6 +682,7 @@ dialog.modal.stress { width: min(960px, 94vw); }
 .bar #save { display: inline-flex; align-items: center; }
 .tools { display: flex; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
 .tools button { width: 36px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--muted); display: grid; place-items: center; line-height: 0; }
+.tools button[hidden] { display: none; }
 .tools button + button { border-left: 1px solid var(--line); }
 .tools button:hover:not(:disabled) { color: var(--text); background: var(--hover); }
 .tools button:disabled { opacity: .45; cursor: not-allowed; }

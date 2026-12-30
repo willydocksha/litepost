@@ -166,7 +166,7 @@ async function doSendOnce(r, dispatcher) {
 // limits keep a run inside the host's time budget (vercel stops functions at 60 s)
 const STRESS = process.env.VERCEL
   ? { concurrency: 50, total: 2000, duration: 45, timeout: 10, wall: 55e3 }
-  : { concurrency: 200, total: 20000, duration: 300, timeout: 60, wall: Infinity };
+  : { concurrency: 250, total: 20000, duration: 300, timeout: 60, wall: Infinity };
 const clampInt = (v, lo, hi, def) => Math.min(hi, Math.max(lo, Math.round(Number(v)) || def));
 
 // latency histogram: 1 ms buckets below 1 s, 10 ms buckets up to 2 minutes, constant memory for any run length
@@ -421,7 +421,10 @@ async function api(req, res, url) {
       TEAMS && !user ? store.userCount().then((n) => n === 0) : false,
       user ? store.listWorkspaces(user) : null,
     ]);
-    return json(res, 200, { teams: TEAMS, user, firstUser: first, providers: providers(), workspaces });
+    // stress test limits of this host, shown in the dialog
+    const { concurrency, total, duration, timeout } = STRESS;
+    const stress = { concurrency, total, duration, timeout, hosted: !!process.env.VERCEL };
+    return json(res, 200, { teams: TEAMS, user, firstUser: first, providers: providers(), workspaces, stress });
   }
   const om = pathname.match(/^\/api\/auth\/oauth\/(github|google)(\/callback)?$/);
   if (TEAMS && om && m === 'GET') return oauthRoute(req, res, url, om[1], !!om[2]);

@@ -114,6 +114,7 @@ const ICONS = {
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2.3-2.5 4"/><path d="M12 17.2h.01"/>',
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  laptop: '<rect x="5" y="5" width="14" height="10" rx="2"/><path d="M2.5 19h19"/>',
   env: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
 };
 const svg = (n, size = 17) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
@@ -1245,18 +1246,24 @@ async function stressDialog() {
   const { missing, lostFiles, ...req } = out;
   const cfg = { mode: 'count', total: 100, duration: 10, concurrency: 10, timeout: 10, ...stressCfg };
 
-  // settings, each label explains itself on hover
-  const num = (key, label, tip, max, unit) => h('div', { class: 'st-f' }, h('span', { class: 'st-tip', title: tip }, label),
-    numInput({ value: cfg[key], max, unit, onchange: (v) => (cfg[key] = v) }));
-  const fTotal = num('total', 'Requests', 'How many requests to send in total.', 20000);
-  const fDur = num('duration', 'Duration', 'How long to keep sending new requests.', 300, 's');
+  // the server caps every setting, remembered values may come from before a limit changed
+  const lim = state.stress;
+  for (const k of ['total', 'duration', 'concurrency', 'timeout']) cfg[k] = Math.min(cfg[k], lim[k]);
+  const why = lim.hosted ? ' The limit is lower on this hosted Litepost, use Open in local for a higher one.' : '';
+
+  // settings, each label shows its limit and explains itself on hover
+  const num = (key, label, tip, unit) => h('div', { class: 'st-f' },
+    h('span', {}, h('span', { class: 'st-tip', title: tip + why }, label), h('small', {}, `max ${lim[key].toLocaleString('en')}${unit ? ' ' + unit : ''}`)),
+    numInput({ value: cfg[key], max: lim[key], unit, onchange: (v) => (cfg[key] = v) }));
+  const fTotal = num('total', 'Requests', 'How many requests to send in total.');
+  const fDur = num('duration', 'Duration', 'How long to keep sending new requests.', 's');
   const paintMode = () => { fTotal.hidden = cfg.mode !== 'count'; fDur.hidden = cfg.mode === 'count'; };
   const mode = dropdown({ cls: 'st-mode', options: [{ value: 'count', label: 'Fixed number of requests' }, { value: 'duration', label: 'Keep going for a duration' }], value: cfg.mode, onchange: (v) => { cfg.mode = v; paintMode(); } });
   paintMode();
   const form = h('div', { class: 'st-form' },
     h('label', { class: 'st-f st-wide' }, h('span', {}, 'Run'), mode), fTotal, fDur,
-    num('concurrency', 'Parallel', 'How many requests run at the same time. When one finishes, the next is sent right away. This is not requests per second.', 200),
-    num('timeout', 'Timeout', 'How long to wait for each response before it counts as failed.', 60, 's'));
+    num('concurrency', 'Parallel', 'How many requests run at the same time. When one finishes, the next is sent right away. This is not requests per second.'),
+    num('timeout', 'Timeout', 'How long to wait for each response before it counts as failed.', 's'));
 
   // live results
   const tiles = {};
@@ -1375,6 +1382,90 @@ async function stressDialog() {
   document.body.append(dlg);
   dlg.showModal();
   startBtn.focus();
+}
+
+// ---------- open in local ----------
+// a web page cannot start a program, so this hands the request to a litepost that already runs on this machine
+
+const LOCAL = 'http://localhost:4321';
+// hosts a local litepost trusts, any other one has to be confirmed
+const HOSTED = ['https://litepost.vercel.app'];
+
+// copy of the open request that works without this workspace: variables filled in, folder auth and headers included
+function standalone() {
+  const inh = inherited();
+  const c = structuredClone(state.cur);
+  if (c.auth.type === 'inherit') c.auth = { ...c.auth, ...(inh.auth || { type: 'none' }) };
+  const own = new Set(c.headers.filter((x) => x.on).map((x) => x.key.toLowerCase()));
+  c.headers = [...inh.headers.filter((x) => !own.has(x.key.toLowerCase())), ...c.headers];
+  // fill every text except file contents
+  const fill = (v, k) => (k === 'fileData' ? v : typeof v === 'string' ? sub(v)
+    : Array.isArray(v) ? v.map((x) => fill(x)) : v?.constructor === Object ? Object.fromEntries(Object.entries(v).map(([n, x]) => [n, fill(x, n)])) : v);
+  return fill(c);
+}
+
+// hosted side: open the local app in a new tab and pass the request once it says it is ready
+let stopHandoff;
+function openLocal() {
+  stopHandoff?.();
+  const id = Math.random().toString(36).slice(2);
+  const msg = { lp: 'request', id, ws: state.ws, wsName: state.wsList.find((w) => w.id === state.ws)?.name, path: state.curPath, draft: structuredClone(state.cur), filled: standalone() };
+  const help = setTimeout(localHelp, 5000);
+  const onMsg = (e) => {
+    if (e.origin !== LOCAL || e.data?.id !== id) return;
+    clearTimeout(help);
+    if (e.data.lp !== 'ready') return;
+    e.source.postMessage(msg, LOCAL);
+    stopHandoff();
+    toast('Opened in local Litepost');
+  };
+  stopHandoff = () => { clearTimeout(help); removeEventListener('message', onMsg); };
+  addEventListener('message', onMsg);
+  // the request travels by message, never in the url, so tokens stay out of the browser history
+  h('a', { href: `${LOCAL}/#handoff=${id}`, target: '_blank', rel: 'opener' }).click();
+}
+
+// shown when no local litepost answered
+async function localHelp() {
+  const cmd = 'cd litepost && npm start';
+  const r = await modal({
+    title: 'Local Litepost is not running',
+    content: h('div', {},
+      h('p', { class: 'modal-msg' }, 'Start it in a terminal, then reload the new tab. This request will be passed along.'),
+      h('pre', { class: 'local-cmd' }, cmd),
+      h('p', { class: 'modal-hint' }, 'Not installed yet? Run this first: git clone https://github.com/willydocksha/litepost.git && cd litepost && npm install')),
+    buttons: [{ label: 'Close', value: null, cancel: true }, { label: 'Copy command', value: 'copy', cls: 'primary' }],
+  });
+  if (r === 'copy') navigator.clipboard.writeText(cmd).then(() => toast('Command copied'));
+}
+
+// local side: the id of the hosted tab that opened this one
+const handoffId = () => (window.opener && location.hash.match(/^#handoff=(\w+)$/)?.[1]) || '';
+function receiveHandoff() {
+  const id = handoffId();
+  if (!id) return;
+  const from = window.opener;
+  const onMsg = async (e) => {
+    if (e.source !== from || e.data?.lp !== 'request' || e.data.id !== id) return;
+    removeEventListener('message', onMsg);
+    history.replaceState(null, '', location.pathname);
+    if (!HOSTED.includes(e.origin) && !(await ask(`${e.origin} wants to open a request here. Only continue if you clicked "Open in local" there.`, { title: 'Open request', ok: 'Open' }))) return;
+    const { ws, wsName, path, draft, filled } = e.data;
+    // counts as unsaved, so it is not replaced or closed by accident
+    const openDraft = (data) => { open(null, newReq()); state.tab.cur = normReq(data); activate(state.tab); };
+    // another database: open the standalone copy
+    if (!state.teams || !state.wsList.some((w) => w.id === ws && w.name === wsName)) return openDraft(filled);
+    // same database: open the same saved request with the unsaved edits on top
+    if (state.ws !== ws) await switchWs(ws);
+    const item = path && state.items.find((i) => i.path === path);
+    const tab = item && state.tabs.find((t) => t.curPath === path);
+    if (!item || (tab && isDirty(tab))) return openDraft(draft);
+    open(path, item.data);
+    state.tab.cur = normReq(draft);
+    activate(state.tab);
+  };
+  addEventListener('message', onMsg);
+  from.postMessage({ lp: 'ready', id }, '*');
 }
 
 // ---------- guided tour ----------
@@ -3391,6 +3482,9 @@ function init() {
   $('#save').onclick = save;
   $('#curl').onclick = copyCurl;
   $('#stress').onclick = stressDialog;
+  // only useful on a hosted litepost
+  $('#local').hidden = isLocalUrl(location.href);
+  $('#local').onclick = openLocal;
   // tutorial button, marked until the tour was seen once
   $('#tour').onclick = tour;
   try { $('#tour').classList.toggle('tour-new', !localStorage.getItem('lp.tour')); } catch { /* storage blocked */ }
@@ -3466,9 +3560,12 @@ const hideBoot = () => {
 
 async function boot() {
   init();
+  // tell the hosted tab that this app is running, signing in may still take a while
+  if (handoffId()) window.opener.postMessage({ lp: 'hello', id: handoffId() }, '*');
   const info = await fetch('/api/session').then((r) => r.json());
   if (info.error) return tell(info.error, 'Cannot start');
   state.teams = info.teams;
+  state.stress = info.stress;
   state.user = info.user;
   renderAccount();
   // a failed social login comes back as ?auth_error=
@@ -3491,4 +3588,5 @@ async function boot() {
   renderRes();
   await loadTree(true);
   restoreTabs();
+  receiveHandoff();
 }
