@@ -129,9 +129,9 @@ const emptyState = (ic, title, hint) =>
 const BTN_ICONS = [
   [/^send$/i, 'send'], [/^save\b/i, 'save'], [/^curl$/i, 'terminal'], [/^stress$/i, 'bolt'], [/^manage envs$/i, 'env'],
   [/^\+\s*(variable|environment)/i, 'plus'], [/^import\b/i, 'import'], [/^export\b/i, 'export'],
-  [/^(cancel|close)$/i, 'close'], [/^(delete|clear all|remove)\b/i, 'trash'],
+  [/^(cancel|close)$/i, 'close'], [/^(delete|clear all|remove|revoke)\b/i, 'trash'],
   [/^(create|add|invite|new workspace)\b/i, 'plus'], [/^(ok|yes|done|apply|rename)\b/i, 'check'],
-  [/^members/i, 'users'], [/^change password/i, 'key'], [/^sign out$/i, 'logout'],
+  [/^members/i, 'users'], [/^(change password|api keys)/i, 'key'], [/^sign out$/i, 'logout'], [/^copy$/i, 'copy'],
   [/^(everything|collections only|environments only|postman collection|insomnia)/i, 'export'],
 ];
 const NO_ICON = '.x, .kebab, .eye, .ib, .dd, .acct-btn, .side-tabs button, .tabs button, .ghost, .fill, .oauth-btn, .auth-switch button';
@@ -1406,7 +1406,7 @@ const TOUR = [
   { sel: '.tools', title: 'Tools', body: 'Copy the request as a cURL command (variables filled in), or stress test it: fire it many times in parallel and watch requests per second, latency percentiles and errors live. Only stress test servers you own.' },
   { sel: '#req-panel', title: 'Request details', body: ['Params, headers, body and auth. Click the active tab to fold the panel, drag the line below it to resize. In a JSON body, ', kbd(MOD + '+Shift+F'), ' formats it.'] },
   { sel: '.panel.resp', title: 'Response', body: 'Status, time and size, the body (pretty JSON or raw, HTML as a preview), headers and the request that was actually sent.' },
-  { sel: '#acct', when: () => state.teams, title: 'Your account', body: 'Change your password or sign out.' },
+  { sel: '#acct', when: () => state.teams, title: 'Your account', body: 'Change your password, create api keys for the MCP server and route sync, or sign out.' },
   { sel: '#side-close', title: 'More room', body: ['Hide the sidebar with ', kbd(MOD + '+B'), ', move it to the other side with the arrows next to it, or drag its edge to resize.'] },
   { sel: '#tour', title: 'That is it', body: 'Click ? whenever you want this tour again.' },
 ];
@@ -3153,6 +3153,59 @@ async function changePassword() {
   } catch { /* error already shown */ }
 }
 
+// a new key is shown once, only its hash is stored
+async function showKey(key) {
+  const input = h('input', { class: 'modal-input', value: key, readonly: true, spellcheck: false, 'aria-label': 'API key' });
+  const copy = () => navigator.clipboard.writeText(key).then(() => toast('Key copied'), () => input.select());
+  await modal({
+    title: 'Your new API key', cls: 'wide',
+    content: h('div', {}, h('div', { class: 'invite' }, input, h('button', { class: 'primary', onclick: copy }, 'Copy')),
+      h('p', { class: 'note' }, 'Copy it now, it is not shown again. Treat it like a password: whoever has it can do what you can do in these workspaces.')),
+    buttons: [{ label: 'Done', value: true, cancel: true }],
+    onOpen: () => input.select(),
+  });
+}
+
+// api keys dialog: list, create, revoke
+async function keysDialog() {
+  const list = h('div', { class: 'members' });
+  const draw = async () => {
+    const keys = await api('/api/keys');
+    list.replaceChildren(...(keys.length ? keys.map((k) =>
+      h('div', { class: 'mrow' },
+        h('div', { class: 'minfo' }, h('div', { class: 'mname' }, k.name),
+          h('div', { class: 'note' }, `lp_…${k.hint} · ${k.ws_name || 'all workspaces'} · ${k.last_used_at ? 'used ' + ago(new Date(k.last_used_at).getTime()) : 'never used'}`)),
+        h('button', {
+          class: 'danger-btn', onclick: async () => {
+            if (!(await ask(`Revoke "${k.name}"? Tools that use this key stop working right away.`, { title: 'Revoke API key', ok: 'Revoke', danger: true }))) return;
+            try { await api('/api/keys?id=' + encodeURIComponent(k.id), { method: 'DELETE' }); } catch { /* shown */ }
+            draw();
+          },
+        }, 'Revoke'))) : [h('p', { class: 'note' }, 'No API keys yet.')]));
+  };
+  // create form, a key covers one workspace or all of them
+  let ws = state.ws;
+  const name = h('input', { class: 'modal-input', placeholder: 'Name, for example my laptop', maxlength: 60, spellcheck: false });
+  const add = async () => {
+    if (!name.value.trim()) return name.focus();
+    try {
+      const { key } = await post('/api/keys', { name: name.value, ws });
+      name.value = '';
+      await showKey(key);
+    } catch { /* shown */ }
+    draw();
+  };
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+  const scope = dropdown({ options: [...state.wsList.map((w) => ({ value: w.id, label: w.name })), { value: '', label: 'All workspaces' }], value: ws, onchange: (v) => (ws = v) });
+  await modal({
+    title: 'API keys', cls: 'wide',
+    content: h('div', {}, list, h('div', { class: 'invite' }, name, scope, h('button', { class: 'primary', onclick: add }, 'Create')), h('p', { class: 'note' },
+      'For the MCP server and the route sync, so they work without database access. A key has your role in the workspace and can read and edit requests and environments, not members or accounts.')),
+    buttons: [{ label: 'Close', value: true, cancel: true }],
+    onOpen: draw,
+  });
+}
+
 // ---------- workspaces ----------
 
 const myRole = () => state.wsList.find((w) => w.id === state.ws)?.role || 'owner';
@@ -3350,6 +3403,7 @@ function acctMenu(anchor) {
   popup(anchor, [
     { header: state.user?.email || 'Account' },
     { label: 'Change password…', onpick: changePassword },
+    { label: 'API keys…', onpick: keysDialog },
     { label: 'Sign out', danger: true, onpick: signOut },
   ], { matchWidth: true });
 }

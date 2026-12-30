@@ -268,8 +268,8 @@ dialog.modal.wide { width: min(560px, 94vw); }
 .minfo .note { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mname { font-weight: 600; }
 .mrow .dd { min-width: 100px; }
-.invite { display: flex; gap: 8px; margin-bottom: 8px; }
-.invite .modal-input { flex: 1; }
+.invite { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.invite .modal-input { flex: 1 1 180px; width: auto; }
 .invite .dd { min-width: 100px; }
 .oauth-btn { display: flex; align-items: center; justify-content: center; height: 34px; border: 1px solid var(--line); border-radius: 8px; background: var(--btn); color: var(--text); text-decoration: none; font-weight: 600; }
 .oauth-btn:hover { background: var(--hover); }

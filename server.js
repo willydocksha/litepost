@@ -66,9 +66,24 @@ function setCookie(req, res, value, maxAge) {
 // session cookie value, carries email and name so requests need no user lookup
 const session = (u) => sign({ uid: u.id, email: u.email, name: u.name, exp: Date.now() + 30 * 864e5 });
 
-// current user from the session cookie (the local user when running without a database)
+// ---------- api keys ----------
+
+// keys are long random values, a plain sha256 is enough to store them
+const KEY_MAX = 20;
+const keyHash = (key) => crypto.createHash('sha256').update(key).digest('hex');
+const bearer = (req) => (/^Bearer\s+(.*)$/i.exec(req.headers.authorization || '') || [])[1]?.trim();
+// all a key can do: read and edit collections and environments, never accounts, members, keys or sending
+const KEY_ROUTES = new Set([
+  'GET /api/workspaces', 'GET /api/load', 'GET /api/tree', 'GET /api/folders', 'GET /api/env',
+  'PUT /api/requests', 'PUT /api/folders', 'PUT /api/env',
+]);
+
+// current user from an api key or the session cookie (the local user when running without a database)
 async function currentUser(req) {
   if (!TEAMS) return LOCAL_USER;
+  // a request with a key never falls back to the cookie
+  const key = bearer(req);
+  if (key !== undefined) return key.startsWith('lp_') ? store.userByKey(keyHash(key)) : null;
   const s = verify(cookie(req, 'lp_session'));
   if (!s) return null;
   // older cookies only hold the id, look the user up once more
@@ -414,6 +429,9 @@ async function api(req, res, url) {
   // a public host without a database would expose everything, refuse
   if (process.env.VERCEL && !TEAMS) throw httpError(503, 'Set DATABASE_URL to run Litepost on a public host');
 
+  const withKey = TEAMS && bearer(req) !== undefined;
+  if (withKey && !KEY_ROUTES.has(m + ' ' + pathname)) throw httpError(403, 'an api key cannot be used for this');
+
   // session info and account routes
   if (pathname === '/api/session') {
     const user = await currentUser(req);
@@ -462,13 +480,29 @@ async function api(req, res, url) {
 
   // everything below needs a signed in user
   const user = await currentUser(req);
-  if (!user) return json(res, 401, { error: 'auth' });
+  if (!user) return json(res, 401, { error: withKey ? 'api key is wrong or was revoked' : 'auth' });
   if (TEAMS && pathname === '/api/password' && m === 'POST') {
     const b = await readBody(req);
     const u = await store.userByEmail(user.email);
     if (u.pass_hash !== '!' && !(await checkPassword(String(b.current || ''), u.pass_hash))) throw httpError(400, 'current password is wrong');
     if (String(b.next || '').length < 8) throw httpError(400, 'password needs at least 8 characters');
     await store.setPassword(user.id, await hashPassword(b.next));
+    return json(res, 200, { ok: true });
+  }
+
+  // api keys of the signed in user, the key itself is only returned once
+  if (TEAMS && pathname === '/api/keys' && m === 'GET') return json(res, 200, await store.listKeys(user));
+  if (TEAMS && pathname === '/api/keys' && m === 'POST') {
+    const b = await readBody(req);
+    const name = String(b.name || '').trim().slice(0, 60);
+    if (!name) throw httpError(400, 'give the key a name');
+    if (b.ws && !(await store.roleOf(b.ws, user))) throw httpError(403, 'you have no access to this workspace');
+    if ((await store.listKeys(user)).length >= KEY_MAX) throw httpError(400, `you can have up to ${KEY_MAX} api keys, revoke one first`);
+    const key = 'lp_' + crypto.randomBytes(32).toString('base64url');
+    return json(res, 200, { ...(await store.createKey(user, { name, hash: keyHash(key), hint: key.slice(-4), ws: b.ws || null })), key });
+  }
+  if (TEAMS && pathname === '/api/keys' && m === 'DELETE') {
+    if (!(await store.deleteKey(user, url.searchParams.get('id')))) throw httpError(404, 'api key not found');
     return json(res, 200, { ok: true });
   }
 
@@ -519,6 +553,22 @@ async function api(req, res, url) {
   // collections
   if (pathname === '/api/tree' && m === 'GET') return json(res, 200, await store.tree(ws));
   if (pathname === '/api/folders' && m === 'GET') return json(res, 200, await store.folders(ws));
+  // many requests or folders at once, used by the mcp server and the route sync
+  if (pathname === '/api/requests' && m === 'PUT') {
+    must(role, 'editor');
+    const { put = [], del = [] } = await readBody(req);
+    if (!Array.isArray(put) || !Array.isArray(del) || put.some((r) => !r?.path || !r.data || typeof r.data !== 'object')) throw httpError(400, 'put needs a list of { path, data }, del a list of paths');
+    if (put.length) await store.putRequests(ws, put);
+    if (del.length) await store.delRequests(ws, del);
+    return json(res, 200, { ok: true });
+  }
+  if (pathname === '/api/folders' && m === 'PUT') {
+    must(role, 'editor');
+    const { put = [] } = await readBody(req);
+    if (!Array.isArray(put) || put.some((f) => !f?.path)) throw httpError(400, 'put needs a list of { path, meta }');
+    await store.putFolders(ws, put);
+    return json(res, 200, { ok: true });
+  }
   if (pathname === '/api/request' && m === 'PUT') {
     must(role, 'editor');
     const { path: p, data } = await readBody(req);

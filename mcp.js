@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // litepost mcp server over stdio, lets an ai assistant read and bulk edit a workspace
-// reads the same storage as the app: DATABASE_URL (postgres) or WORKSPACE (files)
+// LITEPOST_URL and LITEPOST_KEY: works through a litepost server, no database access needed
+// otherwise reads the same storage as the app: DATABASE_URL (postgres) or WORKSPACE (files)
 // in postgres mode set LITEPOST_USER to your account email, your workspace roles apply
-const { store } = require('./store');
+const { store, user: USER } = require('./client');
 const { reqParts, dirParts } = require('./util');
 
-// who is calling (database mode needs an account email)
-const USER = process.env.LITEPOST_USER ? { email: process.env.LITEPOST_USER.trim().toLowerCase(), name: 'mcp' } : { email: 'local', name: 'Local' };
+// database mode needs an account email
 if (store.teams && USER.email === 'local') {
   console.error('litepost mcp: set LITEPOST_USER to your account email when DATABASE_URL is used');
   process.exit(1);

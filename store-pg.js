@@ -35,6 +35,18 @@ module.exports = function pgStore(url) {
         create table if not exists history (
           id text primary key, ws uuid not null references workspaces(id) on delete cascade, at bigint not null, sum jsonb not null, entry jsonb not null);
         create index if not exists history_ws_at on history (ws, at desc);
+        create table if not exists api_keys (
+          id uuid primary key default gen_random_uuid(), user_id uuid not null references users(id) on delete cascade,
+          name text not null, hash text unique not null, hint text not null,
+          ws uuid references workspaces(id) on delete cascade, created_at timestamptz not null default now(), last_used_at timestamptz);
+        create index if not exists api_keys_user on api_keys (user_id);
+        -- hides the tables from the public data api of supabase, the app connects as their owner and is not affected
+        do $$ declare t regclass; begin
+          for t in select oid from pg_class where not relrowsecurity
+            and oid = any (array['users','workspaces','members','requests','folders','envs','history','api_keys']::regclass[]) loop
+            execute format('alter table %s enable row level security', t);
+          end loop;
+        end $$;
       `).simple();
     })().catch((e) => {
       ready = null;
@@ -89,16 +101,42 @@ module.exports = function pgStore(url) {
       await sql`update users set pass_hash = ${passHash} where id = ${uid}`;
     },
 
+    // ---------- api keys ----------
+    // only the hash is stored, ws null means every workspace of the user
+    async createKey(user, { name, hash, hint, ws }) {
+      await init();
+      return (await sql`insert into api_keys (user_id, name, hash, hint, ws) values (${user.id}, ${name}, ${hash}, ${hint}, ${ws ? id(ws) : null})
+        returning id, name, hint, ws, created_at`)[0];
+    },
+    async listKeys(user) {
+      await init();
+      return sql`select k.id, k.name, k.hint, k.ws, w.name as ws_name, k.created_at, k.last_used_at
+        from api_keys k left join workspaces w on w.id = k.ws where k.user_id = ${user.id} order by k.created_at desc`;
+    },
+    async deleteKey(user, kid) {
+      await init();
+      if (!UUID.test(String(kid))) return 0;
+      return (await sql`delete from api_keys where id = ${kid} and user_id = ${user.id} returning id`).length;
+    },
+    // owner of a key, also remembers when it was last used
+    async userByKey(hash) {
+      await init();
+      const r = (await sql`update api_keys k set last_used_at = now() from users u where k.hash = ${hash} and u.id = k.user_id
+        returning u.id, u.email, u.name, k.ws`)[0];
+      return r ? { id: r.id, email: r.email, name: r.name, keyWs: r.ws } : null;
+    },
+
     // ---------- workspaces ----------
     async listWorkspaces(user) {
       await init();
+      // a key may be limited to one workspace
       return sql`select w.id, w.name, m.role from members m join workspaces w on w.id = m.ws
-        where m.email = ${user.email} order by lower(w.name)`;
+        where m.email = ${user.email} ${user.keyWs ? sql`and w.id = ${user.keyWs}` : sql``} order by lower(w.name)`;
     },
     // role of a user in a workspace, null when not a member
     async roleOf(ws, user) {
       await init();
-      if (!UUID.test(String(ws))) return null;
+      if (!UUID.test(String(ws)) || (user.keyWs && user.keyWs !== String(ws).toLowerCase())) return null;
       return (await sql`select role from members where ws = ${ws} and email = ${user.email}`)[0]?.role || null;
     },
     async createWorkspace(user, name) {
