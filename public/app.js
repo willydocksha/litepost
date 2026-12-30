@@ -1168,6 +1168,28 @@ function copyCurl() {
 const stressCfg = (() => { try { return JSON.parse(localStorage.getItem('lp.stress')) || {}; } catch { return {}; } })();
 const ms = (v) => (v == null ? '–' : v >= 1000 ? (v / 1000).toFixed(2) + ' s' : (v < 10 ? v.toFixed(1) : Math.round(v)) + ' ms');
 
+// plain explanations for common status codes, others fall back to their class
+const CODE_TIPS = {
+  200: 'OK: the request succeeded.',
+  201: 'Created: the request succeeded and made something new.',
+  204: 'No Content: the request succeeded, with an empty response.',
+  400: 'Bad Request: the server did not accept the data that was sent.',
+  401: 'Unauthorized: the login or token is missing, wrong or expired.',
+  403: 'Forbidden: the server refused access to this.',
+  404: 'Not Found: nothing exists at this URL.',
+  405: 'Method Not Allowed: this URL does not accept this method.',
+  408: 'Request Timeout: the server gave up waiting for the request.',
+  413: 'Content Too Large: the request body is bigger than the server allows.',
+  422: 'Unprocessable Content: the data was understood but is not valid.',
+  429: 'Too Many Requests: a rate limit was hit.',
+  500: 'Internal Server Error: the app hit an error while handling the request.',
+  502: 'Bad Gateway: the server in front got no valid answer from the app behind it.',
+  503: 'Service Unavailable: the server is overloaded or down for the moment.',
+  504: 'Gateway Timeout: the app behind the front server took too long to answer.',
+};
+const CODE_CLASS = { 2: 'Success: the request was accepted.', 3: 'Redirect: the server pointed to another URL.', 4: 'Client error: the server rejected the request.', 5: 'Server error: the server failed to handle the request.' };
+const codeTip = (c) => CODE_TIPS[c] || CODE_CLASS[c[0]] || '';
+
 // small single-series line chart with a hover readout, one per measure (never two scales on one chart)
 function sparkline(title, fmt) {
   const W = 300, H = 64;
@@ -1243,6 +1265,7 @@ async function stressDialog() {
   const bar = h('div', { class: 'st-bar' }, h('i'));
   const status = h('div', { class: 'st-status' }, 'Ready');
   const codes = h('div', { class: 'st-codes' });
+  const pills = {};
   const errs = h('div', { class: 'st-errs' });
   const rpsChart = sparkline('Requests per second', (v) => v.toFixed(0) + ' req/s');
   const latChart = sparkline('Average latency', ms);
@@ -1266,7 +1289,13 @@ async function stressDialog() {
     tiles.fail.classList.toggle('bad', d.fail > 0);
     tiles.rps.textContent = d.rps.toFixed(0);
     for (const k of ['p50', 'p95', 'p99', 'max']) tiles[k].textContent = ms(d.lat?.[k]);
-    codes.replaceChildren(...Object.entries(d.codes).map(([c, n]) => h('span', { class: 'pill s' + c[0] }, `${c} × ${n}`)));
+    // status pills are reused, so an open tooltip stays put between updates
+    const list = Object.entries(d.codes).map(([c, n]) => {
+      pills[c] ||= h('span', { class: 'pill s' + c[0], title: codeTip(c) });
+      pills[c].textContent = `${c} × ${n}`;
+      return pills[c];
+    });
+    if (list.length !== codes.children.length || list.some((x, i) => x !== codes.children[i])) codes.replaceChildren(...list);
     errs.replaceChildren(...Object.entries(d.errors).map(([m, n]) => h('div', {}, `${m} × ${n}`)));
     // progress against the planned size of the run
     const frac = cfg.mode === 'count' ? d.done / cfg.total : d.elapsed / (cfg.duration * 1000);

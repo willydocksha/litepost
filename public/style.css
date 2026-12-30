@@ -630,6 +630,7 @@ dialog.modal.stress { width: min(960px, 94vw); }
 .sp polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 .sp line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 .st-codes { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-codes .pill { cursor: help; }
 .st-errs { color: var(--err); font-size: 12px; margin-top: 6px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 @media (max-width: 860px) { .st-form { grid-template-columns: repeat(3, minmax(0, 1fr)); } .st-wide { grid-column: 1 / -1; } .st-res { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) { .st-form { grid-template-columns: 1fr 1fr; } .st-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
