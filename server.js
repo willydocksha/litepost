@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { store, root } = require('./store');
 const { importData } = require('./importers');
+const mcpHandler = require('./mcp-tools');
 const { histEntry, httpError } = require('./util');
 const { Agent } = require('undici');
 
@@ -70,12 +71,13 @@ const session = (u) => sign({ uid: u.id, email: u.email, name: u.name, exp: Date
 
 // keys are long random values, a plain sha256 is enough to store them
 const KEY_MAX = 20;
+const MCP_BATCH = 20;
 const keyHash = (key) => crypto.createHash('sha256').update(key).digest('hex');
 const bearer = (req) => (/^Bearer\s+(.*)$/i.exec(req.headers.authorization || '') || [])[1]?.trim();
 // all a key can do: read and edit collections and environments, never accounts, members, keys or sending
 const KEY_ROUTES = new Set([
   'GET /api/workspaces', 'GET /api/load', 'GET /api/tree', 'GET /api/folders', 'GET /api/env',
-  'PUT /api/requests', 'PUT /api/folders', 'PUT /api/env',
+  'PUT /api/requests', 'PUT /api/folders', 'PUT /api/env', 'POST /api/mcp',
 ]);
 
 // current user from an api key or the session cookie (the local user when running without a database)
@@ -430,6 +432,17 @@ async function api(req, res, url) {
   if (process.env.VERCEL && !TEAMS) throw httpError(503, 'Set DATABASE_URL to run Litepost on a public host');
 
   const withKey = TEAMS && bearer(req) !== undefined;
+  // mcp over http: stateless, only post, only with an api key (never the login cookie)
+  if (TEAMS && pathname === '/api/mcp') {
+    if (m !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      throw httpError(405, 'use POST');
+    }
+    if (!withKey) {
+      res.setHeader('WWW-Authenticate', 'Bearer');
+      return json(res, 401, { error: 'send your api key: Authorization: Bearer lp_...' });
+    }
+  }
   if (withKey && !KEY_ROUTES.has(m + ' ' + pathname)) throw httpError(403, 'an api key cannot be used for this');
 
   // session info and account routes
@@ -488,6 +501,19 @@ async function api(req, res, url) {
     if (String(b.next || '').length < 8) throw httpError(400, 'password needs at least 8 characters');
     await store.setPassword(user.id, await hashPassword(b.next));
     return json(res, 200, { ok: true });
+  }
+
+  // one json-rpc message or a small batch, notifications get an empty 202
+  if (TEAMS && pathname === '/api/mcp') {
+    const msg = await readBody(req);
+    const handle = mcpHandler(store, user);
+    if (Array.isArray(msg) && (!msg.length || msg.length > MCP_BATCH)) throw httpError(400, `a batch needs 1 to ${MCP_BATCH} messages`);
+    const out = [];
+    for (const x of [].concat(msg)) out.push(await handle(x));
+    const answers = out.filter(Boolean);
+    if (answers.length) return json(res, 200, Array.isArray(msg) ? answers : answers[0]);
+    res.writeHead(202);
+    return res.end();
   }
 
   // api keys of the signed in user, the key itself is only returned once

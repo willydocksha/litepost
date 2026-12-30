@@ -3155,14 +3155,19 @@ async function changePassword() {
 
 // a new key is shown once, only its hash is stored
 async function showKey(key) {
-  const input = h('input', { class: 'modal-input', value: key, readonly: true, spellcheck: false, 'aria-label': 'API key' });
-  const copy = () => navigator.clipboard.writeText(key).then(() => toast('Key copied'), () => input.select());
+  const line = (value, label) => {
+    const input = h('input', { class: 'modal-input', value, readonly: true, spellcheck: false, 'aria-label': label });
+    const copy = () => navigator.clipboard.writeText(value).then(() => toast('Copied'), () => input.select());
+    return h('div', { class: 'invite' }, input, h('button', { class: 'primary', onclick: copy }, 'Copy'));
+  };
+  const cmd = `claude mcp add --transport http --scope user litepost ${location.origin}/api/mcp --header "Authorization: Bearer ${key}"`;
   await modal({
     title: 'Your new API key', cls: 'wide',
-    content: h('div', {}, h('div', { class: 'invite' }, input, h('button', { class: 'primary', onclick: copy }, 'Copy')),
-      h('p', { class: 'note' }, 'Copy it now, it is not shown again. Treat it like a password: whoever has it can do what you can do in these workspaces.')),
+    content: h('div', {}, line(key, 'API key'),
+      h('p', { class: 'note' }, 'Copy it now, it is not shown again. Treat it like a password: whoever has it can do what you can do in these workspaces.'),
+      h('div', { class: 'mname' }, 'Use it in Claude Code'), h('p', { class: 'note' }, 'Run this once in a terminal, nothing else to install:'), line(cmd, 'Claude Code command')),
     buttons: [{ label: 'Done', value: true, cancel: true }],
-    onOpen: () => input.select(),
+    onOpen: (d) => d.querySelector('input').select(),
   });
 }
 

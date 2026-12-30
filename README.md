@@ -82,6 +82,8 @@ How social login behaves:
 
 Teammates can use the MCP server and the route sync **without database access**. Never share `DATABASE_URL`: it opens every workspace and skips all roles.
 
+For the MCP server alone, the online version needs only steps 1 and 2, see [MCP server](#mcp-server-ai-assistant).
+
 1. Each person signs in to the app and opens *account menu > API keys*
 2. Create a key for one workspace, or for all of your workspaces. It is shown once, only its hash is stored
 3. On that person's machine, put this in `.env.local` of their Litepost clone (no `DATABASE_URL` needed):
@@ -98,7 +100,15 @@ LITEPOST_KEY=lp_...
 
 ## MCP server (AI assistant)
 
-`mcp.js` is an MCP server over stdio. It uses the same storage as the app, or a Litepost server with an [API key](#api-keys), and needs no extra dependency.
+**Online, nothing to install:** a deployed Litepost answers MCP at `/api/mcp`. Create an [API key](#api-keys), then run once:
+
+```bash
+claude mcp add --transport http --scope user litepost https://<your litepost host>/api/mcp --header "Authorization: Bearer lp_..."
+```
+
+It needs database mode, always an API key, and speaks streamable HTTP without sessions. The assistant can read what the key can read, including secret values in environments.
+
+**Local:** `mcp.js` is an MCP server over stdio. It uses the same storage as the app, or a Litepost server with an [API key](#api-keys), and needs no extra dependency.
 
 Add it to Claude Code from the project folder (this repo already ships a `.mcp.json`):
 
@@ -259,6 +269,7 @@ Used by the frontend. Send the workspace id in the `X-Workspace` header. Routes 
 | GET    | `/api/session`      | Current user and mode                      |
 | POST   | `/api/signup` `/api/login` `/api/logout` | Accounts (database mode)      |
 | GET*/POST/PUT/DELETE | `/api/workspaces` | List, create, rename, delete workspaces |
+| POST*  | `/api/mcp`          | MCP over HTTP, API key only                |
 | GET/POST/DELETE | `/api/keys` | Your API keys: list, create `{ name, ws }`, revoke with `?id=` |
 | GET/PUT/DELETE | `/api/members` | Workspace members and roles (database mode) |
 | GET*   | `/api/load`         | Saved requests and folders in one call, `?env=1` adds environments |
@@ -286,7 +297,8 @@ store-pg.js      postgres storage (accounts, members, data)
 store-http.js    storage through a litepost server with an api key
 client.js        picks the storage for the mcp server and the route sync
 importers.js     Hoppscotch, Postman and Insomnia import
-mcp.js           MCP server for AI assistants
+mcp.js           MCP server for AI assistants over stdio
+mcp-tools.js     MCP tools, shared by mcp.js and /api/mcp
 util.js          shared helpers
 sync/            route sync from a project's code, started by a git hook
 public/
